@@ -9,7 +9,7 @@ A private dashboard for Gaja Capital's Board and Audit Committee. The super admi
 - **One report.** Headline, key figures, executive summary, findings by area and by owner, what falls due, the full observation register with filters, way forward, asks of the Committee, period-on-period movement and audit scope. Every chart is clickable and every observation opens its full write-up and the highlighted passage in the original PDF.
 - **Several reports.** Compare and compile: observations per meeting, findings by area and meeting, what changed between meetings, an issue-by-meeting tracker, and a consolidated board brief written by the AI (printable).
 - **AI assistant.** Plain-English questions answered only from the uploaded reports, with charts when useful and citation chips that open the source page. Counts come from precomputed statistics, not the model's arithmetic.
-- **Exports and audit trail.** Excel (CSV) export of the register; sign-ins, uploads and access changes are logged on the admin page.
+- **Exports and audit trail.** Excel (CSV) export of the register; sign-ins, uploads, exports and access changes are logged in the paginated audit log (super admins only).
 
 ## Stack
 

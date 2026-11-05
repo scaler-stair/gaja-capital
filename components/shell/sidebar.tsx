@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   MessageSquareText,
+  ScrollText,
   Users,
   X,
 } from "lucide-react";
@@ -34,7 +35,9 @@ export function Sidebar({ name, designation, isSuperAdmin }: { name: string; des
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const items = isSuperAdmin ? [...NAV, { href: "/admin", label: "Users and access", icon: Users }] : NAV;
+  const items = isSuperAdmin
+    ? [...NAV, { href: "/admin", label: "Users and access", icon: Users }, { href: "/audit-log", label: "Audit log", icon: ScrollText }]
+    : NAV;
 
   useEffect(() => {
     if (!open) return;

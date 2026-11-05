@@ -147,22 +147,18 @@ export async function listUsers(): Promise<UserRow[]> {
 
 export type ActivityRow = { id: number; user_name: string | null; action: string; detail: string | null; created_at: string };
 
-export async function recentActivity(limit = 40): Promise<ActivityRow[]> {
-  const rows = await getSql().query(
-    `SELECT a.id, u.name AS user_name, a.action, a.detail,
-            to_char(a.created_at AT TIME ZONE 'UTC', ${ISO}) AS created_at
-     FROM activity a LEFT JOIN users u ON u.id = a.user_id
-     ORDER BY a.created_at DESC LIMIT $1`,
-    [limit]
-  );
-  return rows as unknown as ActivityRow[];
-}
-
-export async function aiUsageSummary(): Promise<{ questions_30d: number; briefs_30d: number; output_tokens_30d: number }> {
-  const rows = await getSql()`
-    SELECT (COUNT(*) FILTER (WHERE kind = 'chat'))::int AS questions_30d,
-           (COUNT(*) FILTER (WHERE kind = 'brief'))::int AS briefs_30d,
-           COALESCE(SUM(output_tokens), 0)::int AS output_tokens_30d
-    FROM ai_questions WHERE created_at > now() - interval '30 days'`;
-  return rows[0] as { questions_30d: number; briefs_30d: number; output_tokens_30d: number };
+/** One page of the audit trail, newest first, with the total entry count for the pager. */
+export async function activityPage(page: number, pageSize: number): Promise<{ rows: ActivityRow[]; total: number }> {
+  const sql = getSql();
+  const [rows, count] = await Promise.all([
+    sql.query(
+      `SELECT a.id, u.name AS user_name, a.action, a.detail,
+              to_char(a.created_at AT TIME ZONE 'UTC', ${ISO}) AS created_at
+       FROM activity a LEFT JOIN users u ON u.id = a.user_id
+       ORDER BY a.created_at DESC, a.id DESC LIMIT $1 OFFSET $2`,
+      [pageSize, (page - 1) * pageSize]
+    ),
+    sql`SELECT COUNT(*)::int AS total FROM activity`,
+  ]);
+  return { rows: rows as unknown as ActivityRow[], total: (count[0] as { total: number }).total };
 }
