@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { BRAND } from "@/lib/brand";
@@ -36,7 +37,11 @@ export default async function LoginPage() {
           <LoginForm />
           <p className="mt-10 border-t border-rule pt-5 text-xs leading-relaxed text-muted">
             For authorised users of {BRAND.legalName}. Every sign-in is recorded. Forgotten your password? Ask the
-            administrator to reset it.
+            administrator to reset it. How your personal data is used is set out in the{" "}
+            <Link href="/privacy" className="underline underline-offset-2 hover:text-ink">
+              privacy notice
+            </Link>
+            .
           </p>
         </div>
       </section>

@@ -28,20 +28,21 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Audit log" lead="Every sign-in, upload, export and access change, newest first." />
+      <PageHeader title="Audit log" lead="Every sign-in, document view, upload, export, consent decision and access change, newest first. Entries cannot be edited or removed from the dashboard." />
 
       {total === 0 ? (
         <EmptyState title="Nothing recorded yet" body="Sign-ins, uploads and access changes appear here as they happen." />
       ) : (
         <>
           <div className="overflow-x-auto rounded-xl border border-rule bg-surface">
-            <table className="w-full min-w-[680px] text-sm">
+            <table className="w-full min-w-[820px] text-sm">
               <thead>
                 <tr className="border-b border-rule text-left text-xs text-muted">
                   <th className="px-4 py-3 font-medium">When</th>
                   <th className="px-3 py-3 font-medium">Person</th>
                   <th className="px-3 py-3 font-medium">Action</th>
-                  <th className="px-4 py-3 font-medium">Detail</th>
+                  <th className="px-3 py-3 font-medium">Detail</th>
+                  <th className="px-4 py-3 font-medium">Network address</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-rule">
@@ -50,7 +51,8 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
                     <td className="tabular whitespace-nowrap px-4 py-3 text-ink-2">{formatTimestamp(a.created_at)}</td>
                     <td className="px-3 py-3 font-medium text-ink">{a.user_name ?? "Removed user"}</td>
                     <td className="px-3 py-3 text-ink">{a.action}</td>
-                    <td className="break-words px-4 py-3 text-ink-2">{a.detail ?? ""}</td>
+                    <td className="break-words px-3 py-3 text-ink-2">{a.detail ?? ""}</td>
+                    <td className="tabular whitespace-nowrap px-4 py-3 text-ink-2">{a.ip ?? ""}</td>
                   </tr>
                 ))}
               </tbody>

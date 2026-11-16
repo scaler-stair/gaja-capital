@@ -2,7 +2,7 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
-import { anthropic, EXTRACTION_EFFORT, FALLBACK, MODEL } from "./client";
+import { anthropic, EXTRACTION_EFFORT, REQUEST_OPTIONS, MODEL } from "./client";
 import { EXTRACTION_SYSTEM, detailsInstruction, indexInstruction, narrativeInstruction } from "./prompts";
 import {
   DetailsExtraction,
@@ -54,7 +54,7 @@ async function readDocument<S extends z.ZodType>(
   const stream = anthropic().beta.messages.stream({
     model: MODEL,
     max_tokens: maxTokens,
-    ...FALLBACK,
+    ...REQUEST_OPTIONS,
     output_config: { effort: EXTRACTION_EFFORT, format },
     system: EXTRACTION_SYSTEM,
     messages: [

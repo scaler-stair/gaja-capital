@@ -1,7 +1,7 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { getSql } from "../db";
-import { anthropic, CHAT_EFFORT, FALLBACK, MODEL, friendlyAiError } from "./client";
+import { anthropic, CHAT_EFFORT, REQUEST_OPTIONS, MODEL, friendlyAiError } from "./client";
 import type { Citation } from "../types";
 
 /**
@@ -74,7 +74,7 @@ export function streamAnswer(opts: {
           {
             model: MODEL,
             max_tokens: opts.maxTokens,
-            ...FALLBACK,
+            ...REQUEST_OPTIONS,
             output_config: { effort: CHAT_EFFORT },
             system: [{ type: "text", text: opts.system, cache_control: { type: "ephemeral" } }],
             messages: opts.messages,

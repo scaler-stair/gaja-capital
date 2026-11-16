@@ -5,8 +5,8 @@ import { logActivity } from "@/lib/activity";
 import { storedChunkCount } from "@/lib/pdf-store";
 import { processReport } from "@/lib/pipeline";
 
-// Reading a report runs after this response is sent, inside this function's time
-// limit: 300 s is the Vercel Hobby maximum (Pro allows up to 800).
+// Reading a report runs after this response is sent. On a serverless host this is the
+// time limit for that work; in the long-running container it simply runs until it is done.
 export const maxDuration = 300;
 
 /** Step 3 of an upload: every part is stored, so queue the report for reading. */

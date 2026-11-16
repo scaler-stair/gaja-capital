@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans, Newsreader } from "next/font/google";
+import { connection } from "next/server";
 import { BRAND } from "@/lib/brand";
 import "./globals.css";
 
@@ -28,7 +29,9 @@ export const viewport: Viewport = {
   themeColor: "#171f2d",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Every page is rendered per request, so each carries that request's CSP nonce (see proxy.ts).
+  await connection();
   return (
     <html lang="en-IN" className={`${plex.variable} ${newsreader.variable}`}>
       <body>{children}</body>

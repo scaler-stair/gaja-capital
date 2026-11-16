@@ -1,4 +1,4 @@
--- Gaja Capital Board Intelligence: database schema for Neon Postgres.
+-- Gaja Capital Board Intelligence: database schema for PostgreSQL (Amazon RDS in production).
 -- Applied by `npm run setup`. Every statement is idempotent, so re-running is safe.
 -- Statements are split on semicolons at line ends, so keep one statement per block.
 
@@ -54,7 +54,7 @@ create table if not exists reports (
   processed_at timestamptz
 );
 
--- The original PDF, split into rows small enough for Neon's HTTP query limits.
+-- The original PDF, split into 2 MB rows so no single query or upload request is large.
 create table if not exists report_chunks (
   report_id integer not null references reports(id) on delete cascade,
   idx integer not null,
@@ -135,3 +135,24 @@ create table if not exists activity (
 );
 
 create index if not exists activity_created_idx on activity(created_at desc);
+
+-- Where each audited action came from. Filled in by lib/activity.ts.
+alter table activity add column if not exists ip text;
+
+alter table activity add column if not exists user_agent text;
+
+-- Consent ledger (DPDP Act 2023, sections 5 and 6). One row per decision, never updated:
+-- a user's current position is their newest row for the notice version in force.
+create table if not exists consents (
+  id integer generated always as identity primary key,
+  user_id integer references users(id) on delete set null,
+  -- Kept alongside the id so the record still names the person after the account is deleted.
+  user_email text not null,
+  notice_version text not null,
+  action text not null check (action in ('granted', 'withdrawn')),
+  ip text,
+  user_agent text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists consents_user_idx on consents(user_id, created_at desc);

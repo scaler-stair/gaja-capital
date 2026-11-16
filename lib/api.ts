@@ -23,11 +23,20 @@ export function crossSite(req: Request): boolean {
   }
 }
 
-/** Route-handler guard: signed in, same-site, and a super admin when `superAdmin` is set. */
-export async function authorize(req: Request, opts: { superAdmin?: boolean } = {}): Promise<Guard> {
+/**
+ * Route-handler guard: signed in, same-site, has accepted the privacy notice, and a super
+ * admin when `superAdmin` is set. Only the consent endpoint itself sets `allowUnconsented`.
+ */
+export async function authorize(
+  req: Request,
+  opts: { superAdmin?: boolean; allowUnconsented?: boolean } = {}
+): Promise<Guard> {
   if (crossSite(req)) return { error: jsonError("Cross-site request blocked", 403) };
   const user = await getCurrentUser();
   if (!user) return { error: jsonError("Your session has ended. Sign in again.", 401) };
+  if (!user.consented && !opts.allowUnconsented) {
+    return { error: jsonError("Accept the privacy notice to continue.", 403) };
+  }
   if (opts.superAdmin && user.role !== "super_admin") {
     return { error: jsonError("Only the super admin can do this", 403) };
   }

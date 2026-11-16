@@ -7,6 +7,7 @@ import { fileSize, formatDate, formatTimestamp, shortPeriod } from "@/lib/format
 import type { ReportRow } from "@/lib/types";
 import { EmptyState, PageHeader, Panel, SeverityBar, button } from "@/components/ui";
 import { UploadPanel } from "@/components/reports/upload-panel";
+import { MAX_PDF_BYTES } from "@/lib/pdf-store";
 import { DeleteReportButton, ProcessingStatus, RetryButton } from "@/components/reports/report-actions";
 
 export const metadata: Metadata = { title: "Board reports" };
@@ -100,7 +101,7 @@ export default async function ReportsPage() {
           title="Upload a report"
           description="The PDF of a board or audit committee report. The AI reads it, extracts every observation with its source page, and links it to earlier meetings."
         >
-          <UploadPanel />
+          <UploadPanel maxBytes={MAX_PDF_BYTES} />
         </Panel>
       )}
       {reports.length === 0 ? (

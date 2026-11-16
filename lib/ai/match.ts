@@ -1,5 +1,5 @@
 import "server-only";
-import { aiConfigured, anthropic, EXTRACTION_EFFORT, FALLBACK, MODEL } from "./client";
+import { aiConfigured, anthropic, EXTRACTION_EFFORT, REQUEST_OPTIONS, MODEL } from "./client";
 import { addUsage, jsonFormat, refKey, type Usage } from "./extract";
 import { MATCH_SYSTEM, matchInstruction } from "./prompts";
 import { MatchExtraction, type MatchOutput } from "./schemas";
@@ -69,7 +69,7 @@ export async function matchAgainstEarlier(input: MatchInput, usage: Usage): Prom
       const stream = anthropic().beta.messages.stream({
         model: MODEL,
         max_tokens: 16000,
-        ...FALLBACK,
+        ...REQUEST_OPTIONS,
         output_config: { effort: EXTRACTION_EFFORT, format },
         system: MATCH_SYSTEM,
         messages: [{ role: "user", content: matchInstruction(payloadText(input)) }],

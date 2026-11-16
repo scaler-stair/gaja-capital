@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SignJWT, jwtVerify } from "jose";
 import { getSql } from "./db";
+import { NOTICE_VERSION } from "./privacy";
 
 export type Role = "super_admin" | "member";
 
@@ -13,6 +14,8 @@ export type CurrentUser = {
   name: string;
   designation: string | null;
   role: Role;
+  /** Has accepted the privacy notice currently in force (lib/privacy.ts). */
+  consented: boolean;
 };
 
 export const SESSION_COOKIE = "gc_session";
@@ -66,8 +69,13 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   if (!Number.isInteger(userId) || !Number.isInteger(version)) return null;
 
   const rows = await getSql()`
-    SELECT id, email, name, designation, role, active, session_version
-    FROM users WHERE id = ${userId}`;
+    SELECT u.id, u.email, u.name, u.designation, u.role, u.active, u.session_version,
+           COALESCE((
+             SELECT c.action = 'granted' FROM consents c
+             WHERE c.user_id = u.id AND c.notice_version = ${NOTICE_VERSION}
+             ORDER BY c.created_at DESC, c.id DESC LIMIT 1
+           ), false) AS consented
+    FROM users u WHERE u.id = ${userId}`;
   const row = rows[0] as
     | {
         id: number;
@@ -77,6 +85,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
         role: Role;
         active: boolean;
         session_version: number;
+        consented: boolean;
       }
     | undefined;
   if (!row || !row.active || row.session_version !== version) return null;
@@ -86,13 +95,18 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     name: row.name,
     designation: row.designation,
     role: row.role,
+    consented: row.consented,
   };
 });
 
-/** For pages: the signed-in user, or a redirect to the login screen. */
-export async function requireUser(): Promise<CurrentUser> {
+/**
+ * For pages: the signed-in user, or a redirect to the login screen. Until the user has
+ * accepted the privacy notice, every page except the consent screen sends them there.
+ */
+export async function requireUser(opts: { allowUnconsented?: boolean } = {}): Promise<CurrentUser> {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  if (!user.consented && !opts.allowUnconsented) redirect("/consent");
   return user;
 }
 

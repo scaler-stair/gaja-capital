@@ -13,7 +13,7 @@ export const maxDuration = 300;
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const auth = await authorize(req, { superAdmin: true });
   if (auth.error) return auth.error;
-  if (!aiConfigured()) return jsonError("ANTHROPIC_API_KEY is missing from the server settings.", 503);
+  if (!aiConfigured()) return jsonError("The AI service is not configured on the server.", 503);
   const id = parseId((await ctx.params).id);
   const report = id ? await getReport(id) : null;
   if (!report) return jsonError("Report not found", 404);

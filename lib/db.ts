@@ -1,20 +1,82 @@
 import "server-only";
-import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
+import { Pool } from "pg";
+import { pgConfig } from "./pg-config";
 
-type Sql = NeonQueryFunction<false, false>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Row = Record<string, any>;
+
+/**
+ * One SQL statement with its parameters. It runs when awaited, or as part of
+ * `sql.transaction([...])`, where every statement shares one connection.
+ */
+export class Query implements PromiseLike<Row[]> {
+  private result: Promise<Row[]> | null = null;
+
+  constructor(
+    private readonly pool: Pool,
+    readonly text: string,
+    readonly values: unknown[]
+  ) {}
+
+  private run(): Promise<Row[]> {
+    this.result ??= this.pool.query(this.text, this.values).then((r) => r.rows as Row[]);
+    return this.result;
+  }
+
+  then<A = Row[], B = never>(
+    onfulfilled?: ((value: Row[]) => A | PromiseLike<A>) | null,
+    onrejected?: ((reason: unknown) => B | PromiseLike<B>) | null
+  ): Promise<A | B> {
+    return this.run().then(onfulfilled, onrejected);
+  }
+}
+
+export interface Sql {
+  /** sql`SELECT ... WHERE id = ${id}`: every interpolated value becomes a bound parameter. */
+  (strings: TemplateStringsArray, ...values: unknown[]): Query;
+  /** A statement built as text with $1, $2 placeholders. */
+  query(text: string, values?: unknown[]): Query;
+  /** Runs the statements in order inside one transaction; all of them apply, or none. */
+  transaction(queries: Query[]): Promise<Row[][]>;
+}
 
 let client: Sql | null = null;
 
-/** Neon's HTTP driver: every query is a single fetch, so there are no connections to pool or leak. */
+/**
+ * The Postgres connection pool. The app runs as one long-lived container, so a small
+ * pool of TLS connections to the database is reused across requests.
+ */
 export function getSql(): Sql {
   if (client) return client;
-  const url = process.env.DATABASE_URL;
-  if (!url) {
-    throw new Error(
-      "DATABASE_URL is not set. Paste the Neon connection string into .env.local (local) or the Vercel project settings (production)."
-    );
-  }
-  client = neon(url);
+  const pool = new Pool({ ...pgConfig(), max: 8, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
+  // An idle connection dropped by the server must not take the process down with it.
+  pool.on("error", (err) => console.error("Idle database connection failed:", err.message));
+
+  const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
+    let text = strings[0];
+    for (let i = 0; i < values.length; i++) text += `$${i + 1}${strings[i + 1]}`;
+    return new Query(pool, text, values);
+  }) as Sql;
+
+  sql.query = (text, values = []) => new Query(pool, text, values);
+
+  sql.transaction = async (queries) => {
+    const conn = await pool.connect();
+    try {
+      await conn.query("BEGIN");
+      const results: Row[][] = [];
+      for (const q of queries) results.push((await conn.query(q.text, q.values)).rows as Row[]);
+      await conn.query("COMMIT");
+      return results;
+    } catch (err) {
+      await conn.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
+  };
+
+  client = sql;
   return client;
 }
 

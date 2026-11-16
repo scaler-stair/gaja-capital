@@ -145,14 +145,21 @@ export async function listUsers(): Promise<UserRow[]> {
   return rows as unknown as UserRow[];
 }
 
-export type ActivityRow = { id: number; user_name: string | null; action: string; detail: string | null; created_at: string };
+export type ActivityRow = {
+  id: number;
+  user_name: string | null;
+  action: string;
+  detail: string | null;
+  ip: string | null;
+  created_at: string;
+};
 
 /** One page of the audit trail, newest first, with the total entry count for the pager. */
 export async function activityPage(page: number, pageSize: number): Promise<{ rows: ActivityRow[]; total: number }> {
   const sql = getSql();
   const [rows, count] = await Promise.all([
     sql.query(
-      `SELECT a.id, u.name AS user_name, a.action, a.detail,
+      `SELECT a.id, u.name AS user_name, a.action, a.detail, a.ip,
               to_char(a.created_at AT TIME ZONE 'UTC', ${ISO}) AS created_at
        FROM activity a LEFT JOIN users u ON u.id = a.user_id
        ORDER BY a.created_at DESC, a.id DESC LIMIT $1 OFFSET $2`,

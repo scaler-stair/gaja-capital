@@ -1,6 +1,7 @@
 import { getSql } from "@/lib/db";
 import { authorize, jsonError, parseId } from "@/lib/api";
 import { streamPdf } from "@/lib/pdf-store";
+import { logActivity } from "@/lib/activity";
 
 /**
  * The original PDF, streamed from the database for signed-in users only.
@@ -19,6 +20,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   if (!report || report.stored !== report.chunk_count) return jsonError("Report not found", 404);
 
   const download = new URL(req.url).searchParams.get("download") === "1";
+  await logActivity(auth.user.id, download ? "Downloaded report PDF" : "Opened report PDF", report.file_name);
   const safeName = report.file_name.replace(/[^\w.\- ]+/g, "_");
   return new Response(streamPdf(id, report.chunk_count), {
     headers: {

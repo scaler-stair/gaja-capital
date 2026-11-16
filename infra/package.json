@@ -1,0 +1,22 @@
+{
+  "name": "gaja-board-infra",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AWS infrastructure (CDK) for Gaja Capital Board Intelligence in ap-south-1 (Mumbai).",
+  "scripts": {
+    "synth": "cdk synth",
+    "diff": "cdk diff",
+    "deploy": "cdk deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.276.0",
+    "constructs": "^10.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "aws-cdk": "^2.1148.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

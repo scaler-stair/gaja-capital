@@ -2,17 +2,17 @@ import "server-only";
 import { getSql, toBuffer } from "./db";
 
 /**
- * PDFs are stored in Neon as 2 MB rows. bytea travels as hex over Neon's HTTP driver
- * (twice the size), so 2 MB keeps every request and response well inside its limits,
- * and each browser upload request stays under Vercel's 4.5 MB body cap.
+ * PDFs are stored in the database as 2 MB rows: each browser upload request and each
+ * query stays small, and a failed part can be retried without resending the file.
  */
 export const CHUNK_BYTES = 2 * 1024 * 1024;
 
 /**
- * Claude reads PDFs up to 32 MB per request, base64 included (about 4/3 of the file),
- * which puts the ceiling near 24 MB. 20 MB leaves room for the prompt.
+ * The whole PDF travels to Claude in one request, base64 encoded (about 4/3 of the file).
+ * Amazon Bedrock accepts 20 MB per request, which puts its ceiling near 15 MB; 14 MB leaves
+ * room for the prompt. Anthropic's own API accepts 32 MB, so 20 MB is safe there.
  */
-export const MAX_PDF_BYTES = 20 * 1024 * 1024;
+export const MAX_PDF_BYTES = (process.env.AI_PROVIDER === "bedrock" ? 14 : 20) * 1024 * 1024;
 export const MAX_PDF_PAGES = 300;
 
 export async function saveChunk(reportId: number, index: number, data: Buffer): Promise<void> {

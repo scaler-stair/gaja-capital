@@ -1,0 +1,13 @@
+# Nothing secret or machine-specific may enter the image.
+.git
+.env*
+!.env.example
+vercel.env
+node_modules
+.next
+dist
+infra
+*.pdf
+*.tsbuildinfo
+.DS_Store
+npm-debug.log*

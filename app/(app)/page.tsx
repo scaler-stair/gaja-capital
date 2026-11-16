@@ -3,6 +3,7 @@ import { allObservations, lineageData, listReports } from "@/lib/data";
 import { firstName, todayIso } from "@/lib/format";
 import { EmptyState, PageHeader, Panel } from "@/components/ui";
 import { UploadPanel } from "@/components/reports/upload-panel";
+import { MAX_PDF_BYTES } from "@/lib/pdf-store";
 import { ProcessingStatus } from "@/components/reports/report-actions";
 import { OverviewView } from "@/components/views/overview-view";
 
@@ -31,7 +32,7 @@ export default async function OverviewPage() {
             title="Upload the first board report"
             description="The AI reads the PDF, extracts every observation with its owner, target date and source page, and builds this dashboard from it."
           >
-            <UploadPanel />
+            <UploadPanel maxBytes={MAX_PDF_BYTES} />
           </Panel>
         ) : (
           working.length === 0 && (

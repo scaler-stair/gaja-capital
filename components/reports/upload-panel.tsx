@@ -8,7 +8,6 @@ import { PillarProgress } from "@/components/brand";
 import { button } from "@/components/ui";
 import { fileSize } from "@/lib/format";
 
-const MAX_BYTES = 20 * 1024 * 1024;
 const POLL_MS = 2500;
 
 type Phase =
@@ -42,7 +41,8 @@ async function errorText(res: Response, fallback: string): Promise<string> {
   return (data as { error?: string }).error ?? fallback;
 }
 
-export function UploadPanel() {
+/** `maxBytes` comes from the server (lib/pdf-store.ts), so the page and the upload API always agree. */
+export function UploadPanel({ maxBytes }: { maxBytes: number }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -58,8 +58,8 @@ export function UploadPanel() {
       setPhase({ kind: "failed", message: "Only PDF files can be uploaded." });
       return;
     }
-    if (candidate.size > MAX_BYTES) {
-      setPhase({ kind: "failed", message: `This PDF is ${fileSize(candidate.size)}. The limit is ${fileSize(MAX_BYTES)}.` });
+    if (candidate.size > maxBytes) {
+      setPhase({ kind: "failed", message: `This PDF is ${fileSize(candidate.size)}. The limit is ${fileSize(maxBytes)}.` });
       return;
     }
     setFile(candidate);
@@ -231,7 +231,7 @@ export function UploadPanel() {
         >
           <FileUp className="h-7 w-7 text-ink-2" aria-hidden />
           <p className="mt-3 text-[0.95rem] font-medium text-ink">Drop a board or audit committee report here</p>
-          <p className="mt-1 text-sm text-ink-2">or click to choose the PDF. Up to {fileSize(MAX_BYTES)}.</p>
+          <p className="mt-1 text-sm text-ink-2">or click to choose the PDF. Up to {fileSize(maxBytes)}.</p>
         </div>
       )}
 

@@ -12,7 +12,7 @@ export default function RootError({ error, reset }: { error: Error & { digest?: 
         <h1 className="font-serif text-2xl font-medium text-ink">The dashboard could not load</h1>
         <p className="mt-2 text-sm leading-relaxed text-ink-2">
           It could not reach its database or one of its services. Try again in a moment; if it keeps happening, the
-          administrator should check the DATABASE_URL and ANTHROPIC_API_KEY settings.
+          administrator should check the database and AI service settings.
         </p>
         {error.digest && <p className="mt-2 text-xs text-muted">Reference: {error.digest}</p>}
       </div>
