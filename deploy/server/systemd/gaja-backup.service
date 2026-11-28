@@ -1,0 +1,8 @@
+[Unit]
+Description=Board Intelligence: dump the database to /srv/data/backups
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gaja/bin/gaja backup

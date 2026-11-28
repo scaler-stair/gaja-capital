@@ -1,0 +1,97 @@
+# Board Intelligence on one Lightsail server: the app, its PostgreSQL database and Caddy (HTTPS).
+#
+# Managed by /opt/gaja/bin/gaja, never by hand. It writes /opt/gaja/.env (image and site name, no
+# secrets) and the two secret env files under /srv/data/secrets, which only root can read.
+# Everything that holds client data lives on /srv/data, the server's separate encrypted disk.
+name: gaja
+
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: gaja_board
+      POSTGRES_USER: gaja_owner
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-owner-password
+    secrets:
+      - db-owner-password
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-128MB}
+      - -c
+      - max_connections=40
+      # Same audit settings the RDS database used: connections, schema changes and slow statements.
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+      - -c
+      - log_statement=ddl
+      - -c
+      - log_min_duration_statement=2000
+    volumes:
+      - /srv/data/postgres:/var/lib/postgresql/data
+    shm_size: 128mb
+    # No ports: only the app and setup containers on this server's private network can reach it.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gaja_owner -d gaja_board"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # Runs before every deploy and exits: applies the schema, (re)creates the app's restricted
+  # database role and the first super admin. Only this container holds the owner's password.
+  setup:
+    image: ${GAJA_IMAGE:?set by gaja deploy}
+    profiles: ["setup"]
+    command: ["node", "setup.cjs"]
+    env_file: /srv/data/secrets/setup.env
+    read_only: true
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    image: ${GAJA_IMAGE:?set by gaja deploy}
+    restart: unless-stopped
+    env_file: /srv/data/secrets/app.env
+    # Nothing can be written into the running container, so nothing can be planted in it.
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    # Lets a report that is being read finish before the container is replaced.
+    stop_grace_period: 120s
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      GAJA_DOMAIN: ${GAJA_DOMAIN:?set by gaja deploy}
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - /srv/data/caddy/data:/data
+      - /srv/data/caddy/config:/config
+    depends_on:
+      - app
+
+secrets:
+  db-owner-password:
+    file: /srv/data/secrets/db-owner-password

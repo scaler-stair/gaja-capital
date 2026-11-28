@@ -1,0 +1,9 @@
+[Unit]
+Description=Board Intelligence: deploy the newest released image, if it changed
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gaja/bin/gaja update

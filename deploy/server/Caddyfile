@@ -1,0 +1,25 @@
+# HTTPS front door. Caddy gets a free certificate for the site name from Let's Encrypt, renews it
+# automatically, redirects plain HTTP to HTTPS and accepts TLS 1.2 and 1.3 only. It serves this one
+# site name: requests for any other name, such as scanners using the bare IP address, get no site.
+# The app itself adds HSTS and the other security headers (next.config.ts).
+{
+	servers {
+		# The Lightsail firewall opens TCP only, so HTTP/3 (UDP) is not offered.
+		protocols h1 h2
+	}
+}
+
+{$GAJA_DOMAIN} {
+	request_body {
+		max_size 60MB
+	}
+	reverse_proxy app:3000 {
+		# AI answers stream: pass every chunk on immediately.
+		flush_interval -1
+	}
+	# Access log to the container log. Caddy removes cookies and authorization headers from it.
+	log {
+		output stdout
+		format json
+	}
+}

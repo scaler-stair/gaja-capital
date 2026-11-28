@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+# Board Intelligence server control, installed as /opt/gaja/bin/gaja. Run as root: sudo gaja <command>
+#
+#   gaja status                  what is running, the health check and the latest backups
+#   gaja logs [app|db|caddy]     recent container logs
+#   gaja update                  deploy the newest image released to this server's channel, if it
+#                                changed (systemd runs this every minute; this is the CD half of CI/CD)
+#   gaja deploy <ref>            deploy one image by commit SHA or sha256 digest, and pin it there
+#                                (automatic updates pause until "gaja resume")
+#   gaja resume                  remove the pin; follow the channel again
+#   gaja reload                  re-read the settings (for example a new Claude key) and restart the
+#                                app on the same version
+#   gaja restart [service]       restart containers (app, db, caddy)
+#   gaja backup                  dump the database now (systemd also runs this every night)
+#   gaja restore <file> [--yes]  replace the database with a dump from /srv/data/backups
+#   gaja install-files <commit>  install the server files (this script, compose, Caddyfile, timers)
+#                                from GitHub at a commit; deploy does this for each new release
+set -euo pipefail
+
+CONFIG=/etc/gaja/config
+HOME_DIR=/opt/gaja
+DATA=/srv/data
+SECRETS=$DATA/secrets
+STATE=$DATA/state
+BACKUPS=$DATA/backups
+AWS_CLI_IMAGE=public.ecr.aws/aws-cli/aws-cli:latest
+
+log() { echo "[gaja $(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"; }
+die() { log "ERROR: $*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run as root: sudo gaja ${1:-status}"
+[ -r "$CONFIG" ] || die "$CONFIG is missing; this server was not set up by deploy/server/bootstrap.sh"
+# shellcheck source=/dev/null
+source "$CONFIG"
+: "${GAJA_ENV:?}" "${GAJA_DOMAIN:?}" "${GAJA_CHANNEL:?}" "${GAJA_REGISTRY:?}" "${GAJA_REPOSITORY:?}" "${GAJA_RAW_BASE:?}" "${AWS_REGION:?}"
+: "${SUPERADMIN_EMAIL:?}" "${SUPERADMIN_NAME:=Super Admin}" "${MAX_USERS:=5}" "${PG_SHARED_BUFFERS:=128MB}" "${PRIVACY_CONTACT:=}"
+
+compose() { docker compose --project-directory "$HOME_DIR" --file "$HOME_DIR/docker-compose.yml" "$@"; }
+
+# The AWS CLI runs as a container, so nothing extra is installed on the server. It signs in with the
+# server's own AWS user, which can only pull this app's images and read this environment's settings.
+aws_cli() {
+  docker run --rm -v "$SECRETS/aws:/root/.aws:ro" -e AWS_REGION="$AWS_REGION" -e AWS_DEFAULT_REGION="$AWS_REGION" \
+    "$AWS_CLI_IMAGE" "$@"
+}
+
+ecr_login() {
+  local stamp=$STATE/ecr-login
+  # Registry logins last 12 hours; renew after 6.
+  if [ -f "$stamp" ] && [ $(( $(date +%s) - $(stat -c %Y "$stamp") )) -lt 21600 ]; then return 0; fi
+  aws_cli ecr get-login-password | docker login --username AWS --password-stdin "$GAJA_REGISTRY" >/dev/null
+  touch "$stamp"
+}
+
+# A SecureString in AWS Systems Manager Parameter Store, under /gaja-board/<environment>/.
+param() { aws_cli ssm get-parameter --name "/gaja-board/$GAJA_ENV/$1" --with-decryption --query Parameter.Value --output text; }
+
+render_env() {
+  local owner app session admin anthropic
+  owner=$(cat "$SECRETS/db-owner-password")
+  app=$(cat "$SECRETS/db-app-password")
+  session=$(cat "$SECRETS/session-secret")
+  admin=$(param first-super-admin-password) || die "could not read first-super-admin-password from Parameter Store"
+  anthropic=$(param anthropic-api-key) || die "could not read anthropic-api-key from Parameter Store"
+  if [ "$anthropic" = "REPLACE_WITH_ANTHROPIC_KEY" ]; then
+    log "WARNING: /gaja-board/$GAJA_ENV/anthropic-api-key is still the placeholder; the assistant will report that the key was refused."
+  fi
+  (
+    umask 077
+    cat > "$SECRETS/setup.env.new" <<EOF
+DB_HOST=db
+DB_PORT=5432
+DB_NAME=gaja_board
+DB_SSL=off
+DB_ADMIN_USER=gaja_owner
+DB_ADMIN_PASSWORD=$owner
+DB_USER=gaja_app
+DB_PASSWORD=$app
+SUPERADMIN_EMAIL=$SUPERADMIN_EMAIL
+SUPERADMIN_NAME=$SUPERADMIN_NAME
+SUPERADMIN_PASSWORD=$admin
+MAX_USERS=$MAX_USERS
+EOF
+    cat > "$SECRETS/app.env.new" <<EOF
+DB_HOST=db
+DB_PORT=5432
+DB_NAME=gaja_board
+DB_SSL=off
+DB_USER=gaja_app
+DB_PASSWORD=$app
+SESSION_SECRET=$session
+AI_PROVIDER=anthropic
+ANTHROPIC_API_KEY=$anthropic
+MAX_USERS=$MAX_USERS
+EOF
+    if [ -n "$PRIVACY_CONTACT" ]; then echo "PRIVACY_CONTACT=$PRIVACY_CONTACT" >> "$SECRETS/app.env.new"; fi
+  )
+  mv -f "$SECRETS/setup.env.new" "$SECRETS/setup.env"
+  mv -f "$SECRETS/app.env.new" "$SECRETS/app.env"
+}
+
+write_project_env() { # $1: image reference with digest (repository@sha256:...)
+  cat > "$HOME_DIR/.env.new" <<EOF
+GAJA_IMAGE=$1
+GAJA_DOMAIN=$GAJA_DOMAIN
+PG_SHARED_BUFFERS=$PG_SHARED_BUFFERS
+EOF
+  mv -f "$HOME_DIR/.env.new" "$HOME_DIR/.env"
+}
+
+install_files() { # $1: commit. Downloads every file first, so a failed download changes nothing.
+  local rev=$1 tmp f caddy_changed=0 units_changed=0
+  tmp=$(mktemp -d)
+  for f in gaja docker-compose.yml Caddyfile \
+    systemd/gaja-update.service systemd/gaja-update.timer systemd/gaja-backup.service systemd/gaja-backup.timer; do
+    mkdir -p "$tmp/$(dirname "$f")"
+    if ! curl -fsSL --retry 3 "$GAJA_RAW_BASE/$rev/deploy/server/$f" -o "$tmp/$f" || [ ! -s "$tmp/$f" ]; then
+      rm -rf "$tmp"
+      log "Could not download deploy/server/$f at $rev; keeping the installed server files."
+      return 1
+    fi
+  done
+  mkdir -p "$HOME_DIR/bin" "$HOME_DIR/caddy"
+  install -m 0644 "$tmp/docker-compose.yml" "$HOME_DIR/docker-compose.yml"
+  cmp -s "$tmp/Caddyfile" "$HOME_DIR/caddy/Caddyfile" || caddy_changed=1
+  install -m 0644 "$tmp/Caddyfile" "$HOME_DIR/caddy/Caddyfile"
+  # Replaced by rename, so a copy of this script that is running now keeps reading the old file.
+  install -m 0755 "$tmp/gaja" "$HOME_DIR/bin/gaja.new" && mv -f "$HOME_DIR/bin/gaja.new" "$HOME_DIR/bin/gaja"
+  for f in gaja-update.service gaja-update.timer gaja-backup.service gaja-backup.timer; do
+    if ! cmp -s "$tmp/systemd/$f" "/etc/systemd/system/$f"; then
+      install -m 0644 "$tmp/systemd/$f" "/etc/systemd/system/$f"
+      units_changed=1
+    fi
+  done
+  rm -rf "$tmp"
+  if [ "$units_changed" = 1 ]; then systemctl daemon-reload; fi
+  if [ "$caddy_changed" = 1 ] && [ -n "$(compose ps -q caddy 2>/dev/null)" ]; then
+    compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || compose restart caddy
+  fi
+  echo "$rev" > "$STATE/files-revision"
+  log "Server files installed from $rev"
+}
+
+rollback_to() { # $1: previous image reference, may be empty
+  if [ -z "$1" ]; then
+    log "No earlier version to return to."
+    return 0
+  fi
+  log "Returning to $1"
+  write_project_env "$1"
+  compose up -d --wait --wait-timeout 300 app caddy || log "The earlier version did not become healthy either; see: gaja logs app"
+}
+
+deploy() { # $1: sha256 digest, or a tag (commit SHA, staging, prod)
+  local ref=$1 image digest rev previous
+  exec 9>/run/gaja-deploy.lock
+  flock 9
+  ecr_login
+  case "$ref" in
+    sha256:*) image="$GAJA_REPOSITORY@$ref" ;;
+    *) image="$GAJA_REPOSITORY:$ref" ;;
+  esac
+  docker pull -q "$image" >/dev/null || die "could not pull $image"
+  digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+  rev=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$digest" 2>/dev/null || true)
+  [ "$rev" = "<no value>" ] && rev=""
+  previous=$(cat "$STATE/deployed-image" 2>/dev/null || true)
+  log "Deploying $digest (commit ${rev:-unknown}) to $GAJA_ENV"
+
+  # Server files travel with the release, so changes to them deploy the same way as app changes.
+  if [ -n "$rev" ] && [ "$rev" != "$(cat "$STATE/files-revision" 2>/dev/null || true)" ]; then
+    install_files "$rev" || true
+  fi
+  render_env
+  write_project_env "$digest"
+
+  compose up -d --wait db
+  if ! compose run --rm -T setup; then
+    log "Database setup failed for $digest; the running version is unchanged."
+    echo "$digest" > "$STATE/failed-image"
+    [ -n "$previous" ] && write_project_env "$previous"
+    return 1
+  fi
+  if ! compose up -d --wait --wait-timeout 300 --remove-orphans app caddy; then
+    log "The new version did not pass its health check."
+    echo "$digest" > "$STATE/failed-image"
+    rollback_to "$previous"
+    return 1
+  fi
+  echo "$digest" > "$STATE/deployed-image"
+  if [ -n "$previous" ] && [ "$previous" != "$digest" ]; then echo "$previous" > "$STATE/previous-image"; fi
+  rm -f "$STATE/failed-image"
+  # Keep the current and the previous app image for a quick rollback; older ones can be pulled again.
+  docker images --format '{{.Repository}}@{{.Digest}} {{.ID}}' "$GAJA_REPOSITORY" | while read -r ref id; do
+    case "$ref" in
+      "$digest" | "$previous") ;;
+      *) docker rmi "$id" >/dev/null 2>&1 || true ;;
+    esac
+  done
+  docker image prune -f >/dev/null 2>&1 || true
+  log "Live on https://$GAJA_DOMAIN: commit ${rev:-unknown}"
+}
+
+update() {
+  exec 8>/run/gaja-update.lock
+  flock -n 8 || return 0
+  if [ -f "$STATE/pinned" ]; then return 0; fi
+  ecr_login
+  local image="$GAJA_REPOSITORY:$GAJA_CHANNEL" digest
+  if ! docker pull -q "$image" >/dev/null 2>&1; then
+    log "No '$GAJA_CHANNEL' image to deploy yet, or the registry is unreachable."
+    rm -f "$STATE/ecr-login" # sign in to the registry again on the next check
+    return 0
+  fi
+  digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+  [ "$digest" = "$(cat "$STATE/deployed-image" 2>/dev/null || true)" ] && return 0
+  # A release that failed here is not retried every minute; a newer release replaces it.
+  [ "$digest" = "$(cat "$STATE/failed-image" 2>/dev/null || true)" ] && return 0
+  deploy "${digest#*@}"
+}
+
+status() {
+  echo "Environment: $GAJA_ENV    Site: https://$GAJA_DOMAIN    Follows channel: $GAJA_CHANNEL"
+  echo "Running:     $(cat "$STATE/deployed-image" 2>/dev/null || echo 'nothing yet')"
+  if [ -f "$STATE/pinned" ]; then echo "Pinned:      $(cat "$STATE/pinned") (automatic updates paused; 'gaja resume' to follow the channel)"; fi
+  if [ -f "$STATE/failed-image" ]; then echo "Last failed: $(cat "$STATE/failed-image")"; fi
+  echo
+  compose ps 2>/dev/null || echo "No containers yet: nothing has been deployed."
+  echo
+  curl -fsS --max-time 10 "https://$GAJA_DOMAIN/api/health" && echo || echo "Health check on https://$GAJA_DOMAIN failed"
+  echo
+  df -h "$DATA" | tail -n 1
+  echo "Latest backups:"
+  ls -1t "$BACKUPS" 2>/dev/null | head -n 3 || true
+}
+
+backup() {
+  local file
+  file="$BACKUPS/gaja_board-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  (
+    umask 077
+    compose exec -T db pg_dump -U gaja_owner -d gaja_board --format=custom > "$file.partial"
+  )
+  mv -f "$file.partial" "$file"
+  # Keep two weeks here; the daily Lightsail snapshot of this disk keeps copies off the server.
+  ls -1t "$BACKUPS"/gaja_board-*.dump 2>/dev/null | tail -n +15 | xargs -r rm -f
+  log "Backup written: $file ($(du -h "$file" | cut -f1))"
+}
+
+restore() { # $1: dump file, $2: --yes to skip the question
+  local file=${1:-} answer
+  [ -n "$file" ] || die "usage: gaja restore <file in $BACKUPS> [--yes]"
+  [ -f "$file" ] || file="$BACKUPS/$file"
+  [ -f "$file" ] || die "no such backup: $1"
+  if [ "${2:-}" != "--yes" ]; then
+    read -r -p "Replace the $GAJA_ENV database with $(basename "$file")? Type yes to continue: " answer
+    [ "$answer" = "yes" ] || die "cancelled"
+  fi
+  backup
+  compose stop app
+  if ! compose exec -T db pg_restore -U gaja_owner -d gaja_board --clean --if-exists --no-owner --no-privileges < "$file"; then
+    log "pg_restore reported problems (often harmless notices about objects that did not exist); check the app after it starts."
+  fi
+  compose run --rm -T setup
+  compose up -d --wait app
+  log "Restored $(basename "$file")"
+}
+
+case "${1:-}" in
+  update) update ;;
+  deploy)
+    [ -n "${2:-}" ] || die "usage: gaja deploy <commit SHA | sha256:digest>"
+    deploy "$2"
+    echo "$2" > "$STATE/pinned"
+    log "Pinned to $2. Automatic updates are paused until: gaja resume"
+    ;;
+  resume) rm -f "$STATE/pinned"; log "Following the '$GAJA_CHANNEL' channel again"; update ;;
+  reload)
+    current=$(cat "$STATE/deployed-image" 2>/dev/null || true)
+    [ -n "$current" ] || die "nothing is deployed yet"
+    deploy "${current#*@}"
+    ;;
+  restart) shift; compose restart "$@" ;;
+  status) status ;;
+  logs) shift; compose logs --tail 200 "$@" ;;
+  backup) backup ;;
+  restore) restore "${2:-}" "${3:-}" ;;
+  install-files) [ -n "${2:-}" ] || die "usage: gaja install-files <commit>"; install_files "$2" ;;
+  *) sed -n '2,19p' "$0"; exit 1 ;;
+esac

@@ -1,4 +1,5 @@
-# Gaja Capital Board Intelligence: production image for AWS ECS Fargate (linux/amd64).
+# Gaja Capital Board Intelligence: the app image (linux/amd64), built by CI for every commit on main
+# and run on the Lightsail servers (deploy/). It also runs on AWS ECS Fargate (infra/).
 # One image, two uses: `node setup.cjs` prepares the database, `node server.js` runs the app.
 
 FROM node:24-bookworm-slim AS deps
@@ -30,6 +31,9 @@ COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
 COPY --from=build /app/db ./db
 COPY --from=build /app/dist/setup.cjs ./setup.cjs
+# The commit this image was built from, reported by /api/health so CI can tell when a release is live.
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
 # Never root: the process cannot write to the image or install anything.
 USER node
 EXPOSE 3000

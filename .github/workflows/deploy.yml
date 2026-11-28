@@ -1,0 +1,88 @@
+# CI/CD for Board Intelligence. Every push to main:
+#   1. builds the app image once and stores it in ECR, tagged with the commit;
+#   2. releases it to staging, which deploys it within a minute, and waits until staging runs it;
+#   3. releases the same image to production after someone approves the "production" environment.
+# The servers pull new releases themselves (deploy/server/gaja), so nothing in GitHub can reach them.
+# Setup and day-to-day use: deploy/README.md.
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: gaja-board
+  AWS_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+
+jobs:
+  build:
+    name: Build image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Sign in to AWS (GitHub OIDC)
+        run: deploy/ci/aws-credentials.sh
+      - name: Build and push the image
+        run: |
+          registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
+          image="$registry/$ECR_REPOSITORY:$GITHUB_SHA"
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "Already built: $image"
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            --build-arg APP_VERSION="$GITHUB_SHA" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --tag "$image" --push .
+          echo "Pushed $image"
+
+  staging:
+    name: Deploy to staging
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: release-staging
+      cancel-in-progress: false
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_URL }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Sign in to AWS (GitHub OIDC)
+        run: deploy/ci/aws-credentials.sh
+      - name: Release to staging
+        run: deploy/ci/promote.sh staging
+      - name: Wait until staging runs this commit
+        run: deploy/ci/wait-for-version.sh "${{ vars.STAGING_URL }}" "$GITHUB_SHA"
+
+  production:
+    name: Deploy to production
+    needs: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Releases to production happen one at a time.
+    concurrency:
+      group: release-production
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Sign in to AWS (GitHub OIDC)
+        run: deploy/ci/aws-credentials.sh
+      - name: Release to production
+        run: deploy/ci/promote.sh prod
+      - name: Wait until production runs this commit
+        run: deploy/ci/wait-for-version.sh "${{ vars.PRODUCTION_URL }}" "$GITHUB_SHA"
