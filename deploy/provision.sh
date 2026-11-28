@@ -37,6 +37,11 @@ REGION=ap-south-1
 AZ=ap-south-1a
 export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION
 GITHUB_REPO=scaler-stair/gaja-capital
+# GitHub's OIDC tokens name the owner and the repository with their numeric IDs
+# (repo:OWNER@OWNER_ID/REPO@REPO_ID:...), so the name of a deleted or renamed repository cannot be
+# reused to get this role. The IDs never change; they are the owner.id and id fields of
+# https://api.github.com/repos/scaler-stair/gaja-capital.
+GITHUB_OIDC_REPO=scaler-stair@304399296/gaja-capital@1438877593
 RAW_BASE=https://raw.githubusercontent.com/$GITHUB_REPO
 NAME=gaja-board-$ENV
 REPO_NAME=gaja-board
@@ -88,9 +93,9 @@ TRUST=$(cat <<EOF
   "Condition": {
     "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
     "StringLike": {"token.actions.githubusercontent.com:sub": [
-      "repo:$GITHUB_REPO:ref:refs/heads/main",
-      "repo:$GITHUB_REPO:environment:staging",
-      "repo:$GITHUB_REPO:environment:production"
+      "repo:$GITHUB_OIDC_REPO:ref:refs/heads/main",
+      "repo:$GITHUB_OIDC_REPO:environment:staging",
+      "repo:$GITHUB_OIDC_REPO:environment:production"
     ]}
   }
 }]}
@@ -165,11 +170,11 @@ else
   KEY_JSON=$(aws iam create-access-key --user-name "$SERVER_USER" --query AccessKey --output json)
 
   # The launch script: settings and the server user's key, then the bootstrap from GitHub.
+  # Lightsail appends it to its own /bin/sh script, so it must be plain POSIX sh (no pipefail).
   USER_DATA=$(mktemp)
   chmod 600 "$USER_DATA"
   {
-    echo '#!/bin/bash'
-    echo 'set -euo pipefail'
+    echo 'set -eu'
     echo 'install -d -m 0700 /etc/gaja'
     echo "cat > /etc/gaja/config <<'GAJA_CONFIG'"
     printf '%s=%q\n' \
@@ -228,10 +233,10 @@ aws lightsail put-instance-public-ports --instance-name "$NAME" --port-infos '[
   {"fromPort": 22, "toPort": 22, "protocol": "tcp", "cidrListAliases": ["lightsail-connect"]}
 ]' >/dev/null
 
-say "Daily automatic snapshots of the server and the data disk at 01:00 IST (the last 7 are kept)"
+say "Daily automatic snapshots of the server and the data disk at 01:30 IST (the last 7 are kept)"
 for resource in "$NAME" "$NAME-data"; do
   aws lightsail enable-add-on --resource-name "$resource" \
-    --add-on-request 'addOnType=AutoSnapshot,autoSnapshotAddOnRequest={snapshotTimeOfDay=19:30}' >/dev/null ||
+    --add-on-request 'addOnType=AutoSnapshot,autoSnapshotAddOnRequest={snapshotTimeOfDay=20:00}' >/dev/null ||
     echo "  could not enable snapshots on $resource (perhaps already on); check it in the Lightsail console"
 done
 

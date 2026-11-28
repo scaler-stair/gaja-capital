@@ -72,7 +72,7 @@ Open the Lightsail console, the server, **Connect using SSH**. SSH is open only 
 ## Backups
 
 - **Nightly database dump** at 00:30 IST to `/srv/data/backups` on the data disk; the last 14 are kept.
-- **Daily automatic snapshots** of the server and of the data disk at 01:00 IST; Lightsail keeps the last 7. They are stored by AWS, away from the server, and include that night's dump.
+- **Daily automatic snapshots** of the server and of the data disk at 01:30 IST; Lightsail keeps the last 7. They are stored by AWS, away from the server, and include that night's dump.
 - **Restore** from a dump with `sudo gaja restore <file>`. If the server itself is lost, create a new server and disk from the latest snapshots in the Lightsail console (or run `provision.sh` again and restore the dump from a disk snapshot).
 
 ## Security, in short

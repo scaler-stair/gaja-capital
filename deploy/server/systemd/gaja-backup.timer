@@ -1,5 +1,5 @@
 [Unit]
-Description=Board Intelligence: nightly database dump at 00:30 IST, before the 01:00 IST disk snapshot
+Description=Board Intelligence: nightly database dump at 00:30 IST, before the 01:30 IST disk snapshot
 
 [Timer]
 OnCalendar=*-*-* 19:00:00 UTC
