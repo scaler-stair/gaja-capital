@@ -1,4 +1,5 @@
 import { authorize, jsonError } from "@/lib/api";
+import { logActivity } from "@/lib/activity";
 import { aiConfigured } from "@/lib/ai/client";
 import { buildAiContext } from "@/lib/ai/context";
 import { BRIEF_REQUEST, chatSystem } from "@/lib/ai/prompts";
@@ -22,6 +23,11 @@ export async function POST(req: Request) {
   if (context.reports.length === 0) {
     return staticAnswer("There are no processed reports to compile yet.");
   }
+  await logActivity(
+    auth.user.id,
+    "Generated an AI board brief",
+    reportIds.length === 0 ? "All reports" : context.reports.map((r) => r.period).join(", ")
+  );
   return streamAnswer({
     system: chatSystem(formatDate(todayIso()), context.text),
     messages: [{ role: "user", content: BRIEF_REQUEST }],

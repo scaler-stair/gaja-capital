@@ -15,6 +15,7 @@
 #   gaja restore <file> [--yes]  replace the database with a dump from /srv/data/backups
 #   gaja install-files <commit>  install the server files (this script, compose, Caddyfile, timers)
 #                                from GitHub at a commit; deploy does this for each new release
+#   gaja evidence                read-only facts for the security evidence pack (deploy/README.md)
 set -euo pipefail
 
 CONFIG=/etc/gaja/config
@@ -34,6 +35,9 @@ die() { log "ERROR: $*" >&2; exit 1; }
 source "$CONFIG"
 : "${GAJA_ENV:?}" "${GAJA_DOMAIN:?}" "${GAJA_CHANNEL:?}" "${GAJA_REGISTRY:?}" "${GAJA_REPOSITORY:?}" "${GAJA_RAW_BASE:?}" "${AWS_REGION:?}"
 : "${SUPERADMIN_EMAIL:?}" "${SUPERADMIN_NAME:=Super Admin}" "${MAX_USERS:=5}" "${PG_SHARED_BUFFERS:=128MB}" "${PRIVACY_CONTACT:=}"
+# Days the text of AI questions and answers is kept (lib/retention.ts). Set it in /etc/gaja/config.
+: "${AI_RETENTION_DAYS:=90}"
+[[ "$AI_RETENTION_DAYS" =~ ^[1-9][0-9]{0,3}$ ]] || die "AI_RETENTION_DAYS in $CONFIG must be a whole number of days"
 
 compose() { docker compose --project-directory "$HOME_DIR" --file "$HOME_DIR/docker-compose.yml" "$@"; }
 
@@ -92,6 +96,7 @@ SESSION_SECRET=$session
 AI_PROVIDER=anthropic
 ANTHROPIC_API_KEY=$anthropic
 MAX_USERS=$MAX_USERS
+AI_RETENTION_DAYS=$AI_RETENTION_DAYS
 EOF
     if [ -n "$PRIVACY_CONTACT" ]; then echo "PRIVACY_CONTACT=$PRIVACY_CONTACT" >> "$SECRETS/app.env.new"; fi
   )
@@ -151,6 +156,28 @@ rollback_to() { # $1: previous image reference, may be empty
   compose up -d --wait --wait-timeout 300 app caddy || log "The earlier version did not become healthy either; see: gaja logs app"
 }
 
+# Records the commit this server runs in Parameter Store (/gaja-board/<env>/running-version), where the
+# release pipeline checks that a release is live (deploy/ci/wait-for-version.sh). The public health check
+# does not say which version runs. After a failure it waits 5 minutes before trying again.
+record_version() {
+  local image rev failed=$STATE/record-version-failed
+  image=$(cat "$STATE/deployed-image" 2>/dev/null || true)
+  [ -n "$image" ] || return 0
+  rev=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image" 2>/dev/null || true)
+  { [ -n "$rev" ] && [ "$rev" != "<no value>" ]; } || return 0
+  [ "$rev" = "$(cat "$STATE/recorded-version" 2>/dev/null || true)" ] && return 0
+  if [ -f "$failed" ] && [ $(( $(date +%s) - $(stat -c %Y "$failed") )) -lt 300 ]; then return 0; fi
+  if aws_cli ssm put-parameter --name "/gaja-board/$GAJA_ENV/running-version" --type String --overwrite \
+    --value "$rev" >/dev/null 2>&1; then
+    echo "$rev" > "$STATE/recorded-version"
+    rm -f "$failed"
+    log "Recorded the running version $rev for the release pipeline"
+  else
+    touch "$failed"
+    log "Could not record the running version in Parameter Store; run deploy/provision.sh again to allow it"
+  fi
+}
+
 deploy() { # $1: sha256 digest, or a tag (commit SHA, staging, prod)
   local ref=$1 image digest rev previous
   exec 9>/run/gaja-deploy.lock
@@ -199,11 +226,13 @@ deploy() { # $1: sha256 digest, or a tag (commit SHA, staging, prod)
   done
   docker image prune -f >/dev/null 2>&1 || true
   log "Live on https://$GAJA_DOMAIN: commit ${rev:-unknown}"
+  record_version || true
 }
 
 update() {
   exec 8>/run/gaja-update.lock
   flock -n 8 || return 0
+  record_version || true
   if [ -f "$STATE/pinned" ]; then return 0; fi
   ecr_login
   local image="$GAJA_REPOSITORY:$GAJA_CHANNEL" digest
@@ -227,15 +256,30 @@ status() {
   echo
   compose ps 2>/dev/null || echo "No containers yet: nothing has been deployed."
   echo
-  curl -fsS --max-time 10 "https://$GAJA_DOMAIN/api/health" && echo || echo "Health check on https://$GAJA_DOMAIN failed"
+  echo "Health (from inside the server, with details):"
+  compose exec -T app node -e "fetch('http://127.0.0.1:3000/api/health').then(r => r.text()).then(t => console.log('  ' + t)).catch(() => { console.log('  app not answering'); process.exit(1) })" || true
+  echo "Health (public address, status only): $(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://$GAJA_DOMAIN/api/health" || echo unreachable)"
   echo
   df -h "$DATA" | tail -n 1
   echo "Latest backups:"
   ls -1t "$BACKUPS" 2>/dev/null | head -n 3 || true
 }
 
+# Clears the text of AI questions and answers older than AI_RETENTION_DAYS, so it never reaches a backup.
+# The app does the same whenever an administrator opens Users and access (lib/ai-records.ts).
+purge_ai_text() {
+  local cleared
+  if cleared=$(compose exec -T db psql -U gaja_owner -d gaja_board -v ON_ERROR_STOP=1 -qtAX -c \
+    "WITH cleared AS (UPDATE ai_questions SET question = NULL, answer = NULL WHERE created_at < now() - make_interval(days => $AI_RETENTION_DAYS) AND (question IS NOT NULL OR answer IS NOT NULL) RETURNING 1) SELECT count(*) FROM cleared"); then
+    log "Cleared the text of $cleared AI questions older than $AI_RETENTION_DAYS days"
+  else
+    log "Could not clear expired AI question text; the backup goes ahead"
+  fi
+}
+
 backup() {
   local file
+  purge_ai_text
   file="$BACKUPS/gaja_board-$(date -u +%Y%m%dT%H%M%SZ).dump"
   (
     umask 077
@@ -266,6 +310,57 @@ restore() { # $1: dump file, $2: --yes to skip the question
   log "Restored $(basename "$file")"
 }
 
+# Read-only facts for the security evidence pack. Prints no secret: file names and settings only.
+evidence() {
+  echo "== Server: $(hostname), $GAJA_ENV, $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "Running image: $(cat "$STATE/deployed-image" 2>/dev/null || echo none)"
+  echo "Recorded commit: $(cat "$STATE/recorded-version" 2>/dev/null || echo none)"
+  echo
+  echo "== Ports listening on the server (public: 80 and 443; SSH only through the Lightsail console)"
+  ss -ltn | awk 'NR == 1 || /LISTEN/'
+  echo
+  echo "== Containers and the ports they publish (the database publishes none)"
+  compose ps --format 'table {{.Service}}\t{{.Status}}\t{{.Ports}}' || true
+  echo
+  echo "== Data disk (board data, backups and secrets)"
+  findmnt -no SOURCE,FSTYPE,OPTIONS /srv/data || true
+  df -h /srv/data | tail -n 1
+  echo
+  echo "== Secret files: owner and permissions (contents not shown)"
+  ls -l "$SECRETS" "$SECRETS/aws"
+  echo
+  echo "== Timers: nightly backup and the release check"
+  systemctl list-timers 'gaja-*' --all --no-pager || true
+  echo
+  echo "== Latest backups (14 kept)"
+  ls -lt "$BACKUPS" | head -n 6
+  echo
+  echo "== Database: what the app's role may do to the audit tables (no UPDATE or DELETE)"
+  compose exec -T db psql -U gaja_owner -d gaja_board -qtAX -c \
+    "SELECT table_name || ': ' || string_agg(privilege_type, ', ' ORDER BY privilege_type) FROM information_schema.role_table_grants WHERE grantee = 'gaja_app' AND table_name IN ('activity', 'consents') GROUP BY table_name" || true
+  echo
+  echo "== Database logging settings (statement values kept out of the log)"
+  compose exec -T db psql -U gaja_owner -d gaja_board -qtAX -c \
+    "SELECT name || ' = ' || setting FROM pg_settings WHERE name IN ('log_statement', 'log_min_duration_statement', 'log_parameter_max_length', 'log_parameter_max_length_on_error', 'log_error_verbosity') ORDER BY name" || true
+  echo
+  echo "== Automatic security updates"
+  systemctl is-enabled unattended-upgrades 2>/dev/null || echo "unattended-upgrades is not enabled"
+  echo
+  echo "== Public HTTPS: certificate and protocols"
+  echo | openssl s_client -connect "$GAJA_DOMAIN:443" -servername "$GAJA_DOMAIN" 2>/dev/null |
+    openssl x509 -noout -issuer -subject -dates 2>/dev/null || echo "could not read the certificate"
+  local version
+  for version in tls1 tls1_1 tls1_2 tls1_3; do
+    if echo | openssl s_client "-$version" -connect "$GAJA_DOMAIN:443" -servername "$GAJA_DOMAIN" >/dev/null 2>&1; then
+      echo "$version: accepted"
+    else
+      echo "$version: refused"
+    fi
+  done
+  echo "Plain HTTP: $(curl -s -o /dev/null -w '%{http_code} to %{redirect_url}' --max-time 10 "http://$GAJA_DOMAIN/" || echo unreachable)"
+  echo "HSTS: $(curl -sI --max-time 10 "https://$GAJA_DOMAIN/login" | grep -i '^strict-transport-security' | tr -d '\r' || echo missing)"
+}
+
 case "${1:-}" in
   update) update ;;
   deploy)
@@ -286,5 +381,6 @@ case "${1:-}" in
   backup) backup ;;
   restore) restore "${2:-}" "${3:-}" ;;
   install-files) [ -n "${2:-}" ] || die "usage: gaja install-files <commit>"; install_files "$2" ;;
-  *) sed -n '2,19p' "$0"; exit 1 ;;
+  evidence) evidence ;;
+  *) sed -n '2,18p' "$0"; exit 1 ;;
 esac

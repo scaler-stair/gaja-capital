@@ -81,7 +81,12 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
   if (!target) return jsonError("User not found", 404);
   if (target.id === auth.user.id) return jsonError("You cannot remove your own account", 400);
   if (await isLastSuperAdmin(target)) return jsonError("Keep at least one active super admin", 400);
-  await getSql()`DELETE FROM users WHERE id = ${target.id}`;
-  await logActivity(auth.user.id, "Removed user", target.email);
+  // Their AI questions and answers go with the account; the rows stay, without text, for usage figures.
+  const sql = getSql();
+  await sql.transaction([
+    sql`UPDATE ai_questions SET question = NULL, answer = NULL WHERE user_id = ${target.id}`,
+    sql`DELETE FROM users WHERE id = ${target.id}`,
+  ]);
+  await logActivity(auth.user.id, "Removed user", `${target.email} (and their AI questions)`);
   return NextResponse.json({ ok: true });
 }

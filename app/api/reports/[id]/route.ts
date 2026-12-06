@@ -5,6 +5,7 @@ import { logActivity } from "@/lib/activity";
 import { getReport } from "@/lib/data";
 import { shortPeriod } from "@/lib/format";
 import { syncLineage } from "@/lib/lineage-sync";
+import { logError } from "@/lib/log";
 
 // Deleting a report can mean re-linking the reports after it, which may call Claude.
 export const maxDuration = 300;
@@ -24,6 +25,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     error: report.error,
     period: report.status === "ready" ? shortPeriod(report) : null,
     observations: report.observation_count,
+    // Shown by the upload panel when processing finishes, for example a company-name mismatch.
+    warnings: report.status === "ready" ? (report.overview?.warnings ?? []) : [],
   });
 }
 
@@ -43,7 +46,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ id: string }
     try {
       await syncLineage();
     } catch (err) {
-      console.error("Re-linking reports after delete failed:", err);
+      logError("Re-linking reports after delete failed", err);
     }
   });
   return NextResponse.json({ ok: true });

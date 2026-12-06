@@ -31,7 +31,8 @@ COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
 COPY --from=build /app/db ./db
 COPY --from=build /app/dist/setup.cjs ./setup.cjs
-# The commit this image was built from, reported by /api/health so CI can tell when a release is live.
+# The commit this image was built from: in the image label the server records after a healthy start,
+# and in /api/health for requests from inside the server only.
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
 # Never root: the process cannot write to the image or install anything.

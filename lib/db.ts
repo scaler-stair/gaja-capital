@@ -1,6 +1,7 @@
 import "server-only";
 import { Pool } from "pg";
 import { pgConfig } from "./pg-config";
+import { logError } from "./log";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Row = Record<string, any>;
@@ -50,7 +51,7 @@ export function getSql(): Sql {
   if (client) return client;
   const pool = new Pool({ ...pgConfig(), max: 8, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
   // An idle connection dropped by the server must not take the process down with it.
-  pool.on("error", (err) => console.error("Idle database connection failed:", err.message));
+  pool.on("error", (err) => logError("Idle database connection failed", err));
 
   const sql = ((strings: TemplateStringsArray, ...values: unknown[]) => {
     let text = strings[0];

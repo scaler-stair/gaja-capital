@@ -1,4 +1,6 @@
-# Deploying Board Intelligence to AWS Mumbai
+# Deploying Board Intelligence to AWS Mumbai (retired)
+
+> **Retired on 28 November 2026. Not in use, and not a description of the running system.** Production and staging now run on AWS Lightsail ([deploy/README.md](../deploy/README.md)): no ECS, RDS, load balancer, web application firewall, Secrets Manager or customer-managed KMS key. Data is on Lightsail disks that AWS encrypts with keys it manages, and the Claude key and the first admin password are in Parameter Store. This folder is kept for reference only, for example to rebuild that design later.
 
 This folder defines the whole production environment as code (AWS CDK). One stack, `GajaBoard`, in `ap-south-1` (Mumbai).
 

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { requireSuperAdmin } from "@/lib/auth";
 import { activityPage } from "@/lib/data";
+import { UNKNOWN_EMAIL_ACTION } from "@/lib/activity";
 import { formatTimestamp } from "@/lib/format";
 import { button, EmptyState, PageHeader } from "@/components/ui";
 
@@ -49,7 +50,7 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
                 {rows.map((a) => (
                   <tr key={a.id} className="align-top">
                     <td className="tabular whitespace-nowrap px-4 py-3 text-ink-2">{formatTimestamp(a.created_at)}</td>
-                    <td className="px-3 py-3 font-medium text-ink">{a.user_name ?? "Removed user"}</td>
+                    <td className="px-3 py-3 font-medium text-ink">{a.user_name ?? (a.action === UNKNOWN_EMAIL_ACTION ? "No account" : "Removed user")}</td>
                     <td className="px-3 py-3 text-ink">{a.action}</td>
                     <td className="break-words px-3 py-3 text-ink-2">{a.detail ?? ""}</td>
                     <td className="tabular whitespace-nowrap px-4 py-3 text-ink-2">{a.ip ?? ""}</td>

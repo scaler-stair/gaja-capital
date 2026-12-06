@@ -93,8 +93,8 @@ export function ReportView({
               <a href={`/api/reports/${report.id}/pdf`} target="_blank" rel="noreferrer" className={button.secondary}>
                 Open PDF <ExternalLink className="h-3.5 w-3.5" aria-hidden />
               </a>
-              <a href={`/api/observations/export?report=${report.id}`} className={button.secondary}>
-                <Download className="h-4 w-4" aria-hidden /> Excel
+              <a href={`/api/observations/export?report=${report.id}`} className={button.secondary} title="A CSV file, which opens in Excel">
+                <Download className="h-4 w-4" aria-hidden /> CSV
               </a>
             </>
           }

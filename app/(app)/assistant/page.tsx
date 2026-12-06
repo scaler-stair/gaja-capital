@@ -46,6 +46,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
         />
       ) : (
         <Chat
+          userId={user.id}
           reports={reports.map((r) => ({ id: r.id, period: r.period, title: r.title }))}
           initialScope={initialScope}
           suggestions={suggestions}

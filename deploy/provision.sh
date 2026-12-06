@@ -7,20 +7,22 @@
 #   bash deploy/provision.sh prod    --domain <production address> --admin-email <first admin's email>
 #
 # Optional: --admin-name "<name>"  --privacy-contact "<name, title and email>"  --ram <1|2|4> (GB)
+#           --alert-email <address>   email alarms when the server fails its status check or runs hot
 #
 # It creates what is missing and leaves what exists alone, so it is safe to run again:
-#   shared:     ECR repository gaja-board; GitHub OIDC provider; role gaja-board-github-deploy
-#   per server: IAM user gaja-board-<env>-server (pull images, read its own settings); settings under
-#               /gaja-board/<env>/ in Parameter Store; a Lightsail server with an 8 GB encrypted data
-#               disk, a fixed IP, a firewall (web only, SSH only from the Lightsail console) and
-#               daily automatic snapshots
+#   shared:     ECR repository gaja-board; GitHub OIDC provider; role gaja-board-github-deploy (pushes
+#               images, reads which commit each server runs)
+#   per server: IAM user gaja-board-<env>-server (pull images, read its own settings, record the commit
+#               it runs); settings under /gaja-board/<env>/ in Parameter Store; a Lightsail server with
+#               an 8 GB encrypted data disk, a fixed IP, a firewall (web only, SSH only from the
+#               Lightsail console) and daily automatic snapshots; with --alert-email, email alarms
 set -euo pipefail
 
-usage() { sed -n '2,17p' "$0"; exit 1; }
+usage() { sed -n '2,18p' "$0"; exit 1; }
 ENV=${1:-}
 [ $# -gt 0 ] && shift
 case "$ENV" in staging | prod) ;; *) usage ;; esac
-DOMAIN="" ADMIN_EMAIL="" ADMIN_NAME="Super Admin" RAM="" PRIVACY_CONTACT=""
+DOMAIN="" ADMIN_EMAIL="" ADMIN_NAME="Super Admin" RAM="" PRIVACY_CONTACT="" ALERT_EMAIL=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN=${2:-}; shift 2 ;;
@@ -28,6 +30,7 @@ while [ $# -gt 0 ]; do
     --admin-name) ADMIN_NAME=${2:-}; shift 2 ;;
     --privacy-contact) PRIVACY_CONTACT=${2:-}; shift 2 ;;
     --ram) RAM=${2:-}; shift 2 ;;
+    --alert-email) ALERT_EMAIL=${2:-}; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -112,13 +115,15 @@ aws iam put-role-policy --role-name "$DEPLOY_ROLE" --policy-name push-and-releas
   {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
   {"Effect": "Allow", "Action": ["ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
     "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:DescribeImages"],
-   "Resource": "arn:aws:ecr:$REGION:$ACCOUNT:repository/$REPO_NAME"}
+   "Resource": "arn:aws:ecr:$REGION:$ACCOUNT:repository/$REPO_NAME"},
+  {"Effect": "Allow", "Action": "ssm:GetParameter",
+   "Resource": "arn:aws:ssm:$REGION:$ACCOUNT:parameter/gaja-board/*/running-version"}
 ]}
 EOF
 )"
 DEPLOY_ROLE_ARN=$(aws iam get-role --role-name "$DEPLOY_ROLE" --query Role.Arn --output text)
 
-say "The server's AWS user: $NAME-server (pulls images, reads /gaja-board/$ENV/ settings, nothing else)"
+say "The server's AWS user: $NAME-server (pulls images, reads /gaja-board/$ENV/ settings, records the commit it runs)"
 SERVER_USER=$NAME-server
 if ! aws iam get-user --user-name "$SERVER_USER" >/dev/null 2>&1; then
   aws iam create-user --user-name "$SERVER_USER" --tags Key=Project,Value=gaja-board Key=Environment,Value="$ENV" >/dev/null
@@ -128,7 +133,9 @@ aws iam put-user-policy --user-name "$SERVER_USER" --policy-name pull-images-rea
   {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
   {"Effect": "Allow", "Action": ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"],
    "Resource": "arn:aws:ecr:$REGION:$ACCOUNT:repository/$REPO_NAME"},
-  {"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:$REGION:$ACCOUNT:parameter/gaja-board/$ENV/*"}
+  {"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:$REGION:$ACCOUNT:parameter/gaja-board/$ENV/*"},
+  {"Effect": "Allow", "Action": "ssm:PutParameter",
+   "Resource": "arn:aws:ssm:$REGION:$ACCOUNT:parameter/gaja-board/$ENV/running-version"}
 ]}
 EOF
 )"
@@ -243,6 +250,27 @@ done
 say "Instance metadata: tokens required, not reachable from containers"
 aws lightsail update-instance-metadata-options --instance-name "$NAME" --http-tokens required \
   --http-put-response-hop-limit 1 >/dev/null || echo "  could not change the metadata options; do it in the Lightsail console"
+
+if [ -n "$ALERT_EMAIL" ]; then
+  say "Email alarms: server status check failed for 10 minutes, or CPU above 80% for 15 minutes"
+  # Lightsail keeps one email address per region for all alarms. An address already set is never
+  # replaced here; change it in the Lightsail console (Account, Notifications) if it should differ.
+  current=$(aws lightsail get-contact-methods --protocols Email --query 'contactMethods[0].contactEndpoint' --output text 2>/dev/null || true)
+  if [ -z "$current" ] || [ "$current" = None ]; then
+    aws lightsail create-contact-method --protocol Email --contact-endpoint "$ALERT_EMAIL" >/dev/null
+    echo "  AWS sends a confirmation email to $ALERT_EMAIL: open its link, or no alarm email is delivered."
+  elif [ "$current" != "$ALERT_EMAIL" ]; then
+    echo "  Alarms go to the address already set, $current (left unchanged)."
+  fi
+  aws lightsail put-alarm --alarm-name "$NAME-status-check" --monitored-resource-name "$NAME" \
+    --metric-name StatusCheckFailed --comparison-operator GreaterThanOrEqualToThreshold --threshold 1 \
+    --evaluation-periods 2 --datapoints-to-alarm 2 --treat-missing-data breaching \
+    --contact-protocols Email --notification-triggers ALARM OK --notification-enabled >/dev/null
+  aws lightsail put-alarm --alarm-name "$NAME-cpu" --monitored-resource-name "$NAME" \
+    --metric-name CPUUtilization --comparison-operator GreaterThanOrEqualToThreshold --threshold 80 \
+    --evaluation-periods 3 --datapoints-to-alarm 3 --treat-missing-data notBreaching \
+    --contact-protocols Email --notification-triggers ALARM OK --notification-enabled >/dev/null
+fi
 
 cat <<EOF
 

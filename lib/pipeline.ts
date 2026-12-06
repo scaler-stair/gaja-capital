@@ -3,10 +3,19 @@ import { createHash } from "crypto";
 import { getSql } from "./db";
 import { readPdf } from "./pdf-store";
 import { syncLineage } from "./lineage-sync";
+import { AppError, logError } from "./log";
 import { MODEL, friendlyAiError } from "./ai/client";
 import { emptyUsage, extractDetails, extractIndex, extractNarrative, refKey, type Usage } from "./ai/extract";
 import { EMPTY_NARRATIVE, type DetailOutput, type IndexOutput, type OverviewOutput } from "./ai/schemas";
 import type { ReportOverview } from "./types";
+import { BRAND } from "./brand";
+import { entityMatches } from "./entity";
+
+/** The company names a report may give: the brand's, plus any in EXPECTED_ENTITIES (separated by ";"). */
+function expectedEntities(): string[] {
+  const extra = (process.env.EXPECTED_ENTITIES ?? "").split(";").map((s) => s.trim()).filter(Boolean);
+  return [...BRAND.entityNames, ...extra];
+}
 
 /**
  * The five stages a report moves through. The upload screen draws them as the
@@ -46,10 +55,10 @@ export async function processReport(reportId: number): Promise<void> {
   try {
     const pdf = await readPdf(reportId, report.chunk_count);
     if (pdf.length !== report.file_size || createHash("sha256").update(pdf).digest("hex") !== report.file_sha256) {
-      throw new Error("The stored file does not match what was uploaded. Delete this entry and upload the PDF again.");
+      throw new AppError("The stored file does not match what was uploaded. Delete this entry and upload the PDF again.");
     }
     if (pdf.subarray(0, 5).toString("latin1") !== "%PDF-") {
-      throw new Error("This file is not a PDF.");
+      throw new AppError("This file is not a PDF.");
     }
     const base64 = pdf.toString("base64");
     const areaRows = await sql`
@@ -69,6 +78,15 @@ export async function processReport(reportId: number): Promise<void> {
     ]);
     const overview: OverviewOutput = { ...indexed, ...(narrative ?? EMPTY_NARRATIVE) };
     const warnings: string[] = [];
+    // A report for another company, uploaded by mistake, is flagged before anyone relies on it.
+    const named = entityMatches(overview.company, expectedEntities());
+    if (named === false) {
+      warnings.push(
+        `This report names "${overview.company.trim()}" as the company it covers, which does not match ${BRAND.legalName}. Check that it is the right file; delete it if not.`
+      );
+    } else if (named === null) {
+      warnings.push(`The company this report covers could not be read from it, so it was not checked against ${BRAND.legalName}.`);
+    }
     if (!narrative) {
       warnings.push("The summary sections (headline, key figures, way forward) could not be read; retry processing to fill them in.");
     }
@@ -84,7 +102,7 @@ export async function processReport(reportId: number): Promise<void> {
     try {
       await syncLineage(reportId);
     } catch (err) {
-      console.error(`Linking report ${reportId} to earlier reports failed:`, err);
+      logError(`Linking report ${reportId} to earlier reports failed`, err);
     }
 
     await sql`
@@ -93,7 +111,7 @@ export async function processReport(reportId: number): Promise<void> {
           processed_at = now(), updated_at = now()
       WHERE id = ${reportId}`;
   } catch (err) {
-    console.error(`Processing report ${reportId} failed:`, err);
+    logError(`Processing report ${reportId} failed`, err);
     await sql`
       UPDATE reports SET status = 'failed', error = ${friendlyAiError(err)}, usage = ${JSON.stringify(usage)}::jsonb,
              updated_at = now()

@@ -3,15 +3,9 @@ import { logActivity } from "@/lib/activity";
 import { allObservations } from "@/lib/data";
 import { formatDate, isOverdue, todayIso } from "@/lib/format";
 import { STATUS_LABEL } from "@/lib/types";
+import { csvCell as cell } from "@/lib/csv";
 
-function cell(value: unknown): string {
-  const text = value === null || value === undefined ? "" : String(value);
-  // Quote everything, and neutralise leading characters spreadsheets treat as formulas.
-  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
-
-/** The observation register as CSV for Excel, optionally for one report (?report=ID). */
+/** The observation register as a CSV file (opens in Excel), optionally for one report (?report=ID). */
 export async function GET(req: Request) {
   const auth = await authorize(req);
   if (auth.error) return auth.error;

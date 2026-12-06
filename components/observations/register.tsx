@@ -252,8 +252,8 @@ export function ObservationRegister({
             </select>
           </label>
           {exportHref && (
-            <a href={exportHref} className="inline-flex items-center gap-1 font-medium text-ink-2 hover:text-ink">
-              <Download className="h-3.5 w-3.5" aria-hidden /> Export to Excel
+            <a href={exportHref} className="inline-flex items-center gap-1 font-medium text-ink-2 hover:text-ink" title="A CSV file, which opens in Excel">
+              <Download className="h-3.5 w-3.5" aria-hidden /> Download CSV
             </a>
           )}
         </span>

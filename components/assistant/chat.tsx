@@ -6,6 +6,7 @@ import { PillarLoader } from "@/components/brand";
 import { button } from "@/components/ui";
 import { SourceViewer, type SourceTarget } from "@/components/observations/source-viewer";
 import { Answer, readAnswerStream } from "./answer";
+import { assistantHistoryKey, clearAssistantHistory } from "@/lib/assistant-history";
 import type { Citation } from "@/lib/types";
 
 type Message = {
@@ -15,8 +16,6 @@ type Message = {
   notice?: string;
   error?: string;
 };
-
-const STORE = "gc-assistant-v1";
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -37,10 +36,12 @@ function CopyButton({ text }: { text: string }) {
 }
 
 export function Chat({
+  userId,
   reports,
   initialScope,
   suggestions,
 }: {
+  userId: number;
   reports: Array<{ id: number; period: string; title: string }>;
   initialScope: string;
   suggestions: string[];
@@ -53,26 +54,29 @@ export function Chat({
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const restored = useRef(false);
+  const store = assistantHistoryKey(userId);
 
-  // Keep the conversation for this browser tab, so moving between pages does not lose it.
+  // Keep the conversation for this browser tab and this user only, so moving between pages does
+  // not lose it and nobody else who signs in on the tab can read it.
   useEffect(() => {
+    clearAssistantHistory(store);
     try {
-      const saved = JSON.parse(sessionStorage.getItem(STORE) ?? "null") as { messages?: Message[] } | null;
+      const saved = JSON.parse(sessionStorage.getItem(store) ?? "null") as { messages?: Message[] } | null;
       // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time restore from sessionStorage after hydration
       if (saved?.messages?.length) setMessages(saved.messages);
     } catch {
       // Storage unavailable (private mode); start fresh.
     }
     restored.current = true;
-  }, []);
+  }, [store]);
   useEffect(() => {
     if (!restored.current || busy) return;
     try {
-      sessionStorage.setItem(STORE, JSON.stringify({ messages: messages.slice(-30) }));
+      sessionStorage.setItem(store, JSON.stringify({ messages: messages.slice(-30) }));
     } catch {
       // Ignore quota or privacy-mode failures.
     }
-  }, [messages, busy]);
+  }, [messages, busy, store]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });

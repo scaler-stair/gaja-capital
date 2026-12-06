@@ -1,6 +1,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { AnthropicBedrock } from "@anthropic-ai/bedrock-sdk";
+import { AppError } from "../log";
 
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -31,23 +32,37 @@ export const EXTRACTION_EFFORT = effort(process.env.EXTRACTION_EFFORT, "medium")
 export const CHAT_EFFORT = effort(process.env.CHAT_EFFORT, "medium");
 
 /**
- * Request fields that only Anthropic's own API accepts.
+ * Request fields for Anthropic's own API (Bedrock takes none).
  *
- *  - Server-side fallback: if the model declines a request for a policy reason, Anthropic
- *    re-runs it on its recommended fallback model inside the same call. Bedrock does not
- *    offer it, so there a declined request is reported as declined.
  *  - inference_geo "us": the request runs only on US infrastructure (priced at 1.1 times the
  *    standard rate). Without it Anthropic may run it in any country, and the privacy notice
  *    could not say where AI processing happens. Keep lib/privacy.ts in step with this value.
+ *
+ * Only features that zero data retention covers are used: PDFs go inside the Messages API request
+ * itself, and nothing uses the Files API, Message Batches, code execution, the MCP connector or
+ * server-side fallback. Keep it that way, so the account can be put on zero data retention.
  */
-export const REQUEST_OPTIONS: {
-  betas?: Anthropic.Beta.AnthropicBeta[];
-  fallbacks?: "default";
-  inference_geo?: string;
-} =
-  PROVIDER === "bedrock"
-    ? {}
-    : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", inference_geo: "us" };
+export const REQUEST_OPTIONS: { inference_geo?: string } = PROVIDER === "bedrock" ? {} : { inference_geo: "us" };
+
+/** The region every Anthropic API request must report back, or null when Bedrock is used. */
+export const REQUIRED_GEO: string | null = REQUEST_OPTIONS.inference_geo ?? null;
+
+/**
+ * Logs where Anthropic says a call was processed (usage.inference_geo) and warns if it was not
+ * the region asked for. Returns the region, which is also saved with each question and report.
+ * Bedrock does not report one; its India profile is enforced in anthropic() below instead.
+ */
+export function noteRegion(kind: string, usage: { inference_geo?: string | null }): string | null {
+  const geo = usage.inference_geo ?? null;
+  if (PROVIDER === "bedrock") {
+    console.info(`AI ${kind}: processed through the Amazon Bedrock India profile`);
+  } else if (geo === REQUIRED_GEO) {
+    console.info(`AI ${kind}: processed in ${geo}`);
+  } else {
+    console.warn(`AI ${kind}: Anthropic reported processing region "${geo ?? "none"}", expected "${REQUIRED_GEO}"`);
+  }
+  return geo;
+}
 
 /** The part of the SDK this app uses, which both clients provide. */
 type Claude = { beta: { messages: Pick<Anthropic["beta"]["messages"], "stream"> } };
@@ -63,7 +78,7 @@ export function anthropic(): Claude {
   if (PROVIDER === "bedrock") {
     // Second lock on data residency (the first is the IAM policy, which allows India profiles only).
     if (!MODEL.startsWith("in.") && process.env.BEDROCK_ALLOW_NON_INDIA !== "1") {
-      throw new Error(`BEDROCK_MODEL_ID "${MODEL}" is not an India inference profile. Use an id that starts with "in.".`);
+      throw new AppError(`BEDROCK_MODEL_ID "${MODEL}" is not an India inference profile. Use an id that starts with "in.".`);
     }
     client = new AnthropicBedrock({
       awsRegion: process.env.BEDROCK_REGION || process.env.AWS_REGION || "ap-south-1",
@@ -74,7 +89,7 @@ export function anthropic(): Claude {
     return client;
   }
   if (!process.env.ANTHROPIC_API_KEY) {
-    throw new Error("ANTHROPIC_API_KEY is not set. Add it to .env.local, or set AI_PROVIDER=bedrock to use Amazon Bedrock.");
+    throw new AppError("ANTHROPIC_API_KEY is not set. Add it to .env.local, or set AI_PROVIDER=bedrock to use Amazon Bedrock.");
   }
   client = new Anthropic({ maxRetries: 3 });
   return client;

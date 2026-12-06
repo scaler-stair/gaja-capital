@@ -1,4 +1,5 @@
 import { BRAND } from "./brand";
+import { aiRetentionDays, BACKUP_DAYS } from "./retention";
 
 /**
  * The privacy notice shown at /privacy and on the consent screen, kept in one place.
@@ -13,7 +14,9 @@ import { BRAND } from "./brand";
  */
 const AI_IN_INDIA = process.env.AI_PROVIDER === "bedrock";
 
-export const NOTICE_VERSION = AI_IN_INDIA ? "2026-11-11" : "2026-11-16";
+// 2026-12-06: how long AI questions and answers are kept and how they are deleted, and where
+// data is stored on the Lightsail servers.
+export const NOTICE_VERSION = AI_IN_INDIA ? "2026-12-06-bedrock" : "2026-12-06";
 
 /** Who users write to about their data. Set PRIVACY_CONTACT to a name and email address. */
 export function privacyContact(): string {
@@ -24,6 +27,7 @@ export type NoticeSection = { heading: string; paragraphs?: string[]; items?: st
 
 export function noticeSections(): NoticeSection[] {
   const contact = privacyContact();
+  const aiDays = aiRetentionDays();
   return [
     {
       heading: "Who is responsible",
@@ -39,8 +43,8 @@ export function noticeSections(): NoticeSection[] {
       heading: "What we hold about you",
       items: [
         "Your account: name, work email address, designation, role, and a one-way hash of your password (never the password itself).",
-        "Your activity: sign-ins and sign-outs, reports you upload, open, download or export, changes to accounts, and your consent decisions, each with the date, time, network address and browser.",
-        "Your questions to the AI assistant and the answers it gave.",
+        "Your activity: sign-ins and sign-outs, reports you upload, open, download or export, your use of the AI assistant (when, and which reports it drew on, but not what you asked), changes to accounts, and your consent decisions, each with the date, time, network address and browser.",
+        "Your questions to the AI assistant and the answers it gave, and the amount of AI processing each one used.",
       ],
     },
     {
@@ -48,7 +52,7 @@ export function noticeSections(): NoticeSection[] {
       items: [
         "To let authorised people sign in and to keep everyone else out.",
         "To keep a reliable record of who saw and changed board material, which the Company needs for security and audit.",
-        "To answer your questions about the reports and to improve the accuracy of those answers for the Board.",
+        "To answer your questions about the reports, and so that an answer can be checked if it is questioned.",
       ],
       paragraphs: ["It is not used for marketing, is not sold, and is not used to build a profile of you."],
     },
@@ -67,14 +71,15 @@ export function noticeSections(): NoticeSection[] {
         AI_IN_INDIA
           ? "All data is stored in AWS's Mumbai region, in India. Backups and AI processing also stay in India."
           : "All data is stored in AWS's Mumbai region, in India, and so are the backups. The only step outside India is the AI reading described above, which takes place in the United States.",
-        "Everything travels over HTTPS (TLS) and is encrypted where it is stored, with encryption keys held in AWS Key Management Service in India.",
-        "The database is on a private network that cannot be reached from the internet, and every access is logged.",
+        "Everything travels over HTTPS (TLS). Everything stored is on disks in Mumbai that AWS encrypts, with keys AWS manages, and so are the backups.",
+        "The database cannot be reached from the internet: only the dashboard application, on the same server, can connect to it. Every access to board material is logged.",
       ],
     },
     {
       heading: "How long it is kept",
       paragraphs: [
         "Your account is kept while you are an authorised user. Activity records are kept for at least one year, as the law requires, and then removed unless the Company must keep them longer. Reports stay until an administrator deletes them.",
+        `Your questions to the AI assistant and its answers are deleted automatically after ${aiDays} days, and from the backups within a further ${BACKUP_DAYS} days. An administrator can delete them sooner, and they are deleted when your account is removed. After that, only the date and the amount of AI processing used are kept. The current conversation is also kept in your browser tab until you close it or sign out.`,
       ],
     },
     {

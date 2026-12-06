@@ -60,7 +60,13 @@ async function prepareAppRole(client: Client): Promise<void> {
 
   const role = escapeIdentifier(user);
   const exists = await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [user]);
+  // The server logs every schema statement (log_statement=ddl); this one carries a password, so it is
+  // left out of the log for this session only. The setup role is the database owner, which may do this.
+  await client.query("SET log_statement = 'none'");
+  await client.query("SET log_min_error_statement = 'panic'");
   await client.query(`${exists.rowCount ? "ALTER" : "CREATE"} ROLE ${role} WITH LOGIN PASSWORD ${escapeLiteral(password)}`);
+  await client.query("RESET log_statement");
+  await client.query("RESET log_min_error_statement");
   const db = escapeIdentifier((await client.query("SELECT current_database() AS d")).rows[0].d as string);
   await client.query(`GRANT CONNECT ON DATABASE ${db} TO ${role}`);
   await client.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
@@ -94,7 +100,7 @@ async function ensureSuperAdmin(client: Client): Promise<void> {
     await hashPassword(password),
   ]);
   console.log(`Super admin created. Sign in with: ${email}`);
-  // In AWS the password comes from Secrets Manager and is never written to the logs.
+  // On the servers the password comes from Parameter Store and is never written to the logs.
   if (generated) console.log(`Generated password (shown once, store it safely): ${password}`);
 }
 

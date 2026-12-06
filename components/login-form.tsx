@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { button, field } from "@/components/ui";
+import { clearAssistantHistory } from "@/lib/assistant-history";
 
 export function LoginForm() {
   const router = useRouter();
@@ -24,6 +25,8 @@ export function LoginForm() {
         body: JSON.stringify({ email, password }),
       });
       if (res.ok) {
+        // Whoever used this tab before must not see their assistant conversation reappear.
+        clearAssistantHistory();
         router.replace("/");
         router.refresh();
         return;

@@ -64,7 +64,7 @@ jobs:
       - name: Release to staging
         run: deploy/ci/promote.sh staging
       - name: Wait until staging runs this commit
-        run: deploy/ci/wait-for-version.sh "${{ vars.STAGING_URL }}" "$GITHUB_SHA"
+        run: deploy/ci/wait-for-version.sh staging "${{ vars.STAGING_URL }}" "$GITHUB_SHA"
 
   production:
     name: Deploy to production
@@ -85,4 +85,4 @@ jobs:
       - name: Release to production
         run: deploy/ci/promote.sh prod
       - name: Wait until production runs this commit
-        run: deploy/ci/wait-for-version.sh "${{ vars.PRODUCTION_URL }}" "$GITHUB_SHA"
+        run: deploy/ci/wait-for-version.sh prod "${{ vars.PRODUCTION_URL }}" "$GITHUB_SHA"

@@ -2,12 +2,19 @@ import { NextResponse } from "next/server";
 import { getSql } from "@/lib/db";
 import { createSessionToken, SESSION_COOKIE, sessionCookieOptions } from "@/lib/auth";
 import { crossSite, jsonError } from "@/lib/api";
-import { logActivity } from "@/lib/activity";
-import { DECOY_HASH, normalizeEmail, verifyPassword } from "@/lib/passwords";
+import { logActivity, UNKNOWN_EMAIL_ACTION } from "@/lib/activity";
+import { logError } from "@/lib/log";
+import { DECOY_HASH, emailProblem, normalizeEmail, verifyPassword } from "@/lib/passwords";
 
 const MAX_FAILURES = 5;
 const LOCK_MINUTES = 15;
-const WRONG = "Email or password is incorrect";
+
+/**
+ * One answer for an unknown email, a wrong password and a paused account, so the sign-in form
+ * never reveals which email addresses have accounts. It states the pause rule, so someone who
+ * is locked out knows to wait.
+ */
+const WRONG = `Email or password is incorrect. After ${MAX_FAILURES} failed attempts, sign-in is paused for ${LOCK_MINUTES} minutes.`;
 
 type Claimed = { id: number; password_hash: string; active: boolean; session_version: number; failed_attempts: number };
 
@@ -20,6 +27,7 @@ export async function POST(req: Request) {
 
   let sql: ReturnType<typeof getSql>;
   let user: Claimed | undefined;
+  let lockedId: number | null = null;
   try {
     sql = getSql();
     // Count the attempt before the password is checked, in one statement, so parallel
@@ -34,31 +42,33 @@ export async function POST(req: Request) {
       RETURNING id, password_hash, active, session_version, failed_attempts`;
     user = claimed[0] as Claimed | undefined;
     if (!user) {
-      const locked = await sql`
-        SELECT CEIL(EXTRACT(EPOCH FROM (locked_until - now())) / 60)::int AS minutes_left
-        FROM users WHERE email = ${email} AND locked_until > now()`;
-      if (locked[0]) {
-        const minutes = Math.max(1, (locked[0].minutes_left as number) ?? LOCK_MINUTES);
-        return jsonError(`Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`, 429);
-      }
+      const locked = await sql`SELECT id FROM users WHERE email = ${email} AND locked_until > now()`;
+      lockedId = (locked[0]?.id as number | undefined) ?? null;
     }
   } catch (err) {
-    console.error("Sign-in could not reach the database:", err);
+    logError("Sign-in could not reach the database", err);
     return jsonError("The dashboard cannot reach its database right now. Try again shortly.", 503);
   }
 
   if (!user) {
-    // Same bcrypt cost as a real check, so response time does not reveal which IDs exist.
+    // The same password-hash work as a real check, so the response time gives nothing away.
     await verifyPassword(password, DECOY_HASH);
+    if (lockedId !== null) {
+      await logActivity(lockedId, "Sign-in refused", "Sign-in paused after failed attempts");
+    } else {
+      // The email typed is recorded only if it looks like one, so a password typed into the
+      // wrong box never reaches the audit trail.
+      await logActivity(null, UNKNOWN_EMAIL_ACTION, emailProblem(email) ? "(not an email address)" : email.slice(0, 120));
+    }
     return jsonError(WRONG, 401);
   }
   if (!(await verifyPassword(password, user.password_hash))) {
     const nowLocked = user.failed_attempts >= MAX_FAILURES;
     await logActivity(user.id, "Failed sign-in", nowLocked ? `Locked for ${LOCK_MINUTES} minutes` : undefined);
-    if (nowLocked) return jsonError(`Too many failed attempts. The account is locked for ${LOCK_MINUTES} minutes.`, 429);
     return jsonError(WRONG, 401);
   }
 
+  // Shown only after the correct password, so it reveals nothing to someone guessing.
   if (!user.active) {
     await sql`UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ${user.id}`;
     return jsonError("This account has been deactivated. Contact the administrator.", 403);

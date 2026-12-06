@@ -1,6 +1,7 @@
 import "server-only";
 import { headers } from "next/headers";
 import { getSql } from "./db";
+import { logError } from "./log";
 
 export type Origin = { ip: string | null; userAgent: string | null };
 
@@ -31,6 +32,9 @@ export async function logActivity(userId: number | null, action: string, detail?
       INSERT INTO activity (user_id, action, detail, ip, user_agent)
       VALUES (${userId}, ${action}, ${detail ?? null}, ${ip}, ${userAgent})`;
   } catch (err) {
-    console.error("Activity log write failed:", err);
+    logError("Activity log write failed", err);
   }
 }
+
+/** Audit action for a sign-in attempt with an email address that has no account. */
+export const UNKNOWN_EMAIL_ACTION = "Failed sign-in (no such account)";

@@ -27,8 +27,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       "Content-Type": "application/pdf",
       "Content-Length": String(report.file_size),
       "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${safeName}"`,
-      // Board material behind a login: the browser may cache it briefly, shared caches never.
-      "Cache-Control": "private, max-age=300",
+      // Board material behind a login: never kept by the browser or any cache, so it cannot be
+      // reopened from the cache after signing out or after the report is deleted.
+      "Cache-Control": "no-store",
     },
   });
 }

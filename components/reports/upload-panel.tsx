@@ -15,7 +15,7 @@ type Phase =
   | { kind: "checking" }
   | { kind: "uploading"; done: number; total: number }
   | { kind: "reading"; reportId: number; stage: number; label: string }
-  | { kind: "ready"; reportId: number; period: string | null; observations: number }
+  | { kind: "ready"; reportId: number; period: string | null; observations: number; warnings: string[] }
   | { kind: "failed"; message: string; reportId?: number };
 
 async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
@@ -77,10 +77,18 @@ export function UploadPanel({ maxBytes }: { maxBytes: number }) {
       try {
         const res = await fetch(`/api/reports/${readingId}`, { cache: "no-store" });
         if (res.ok) {
-          const s = (await res.json()) as { status: string; stage: number; stageLabel: string | null; error: string | null; period: string | null; observations: number };
+          const s = (await res.json()) as {
+            status: string;
+            stage: number;
+            stageLabel: string | null;
+            error: string | null;
+            period: string | null;
+            observations: number;
+            warnings?: string[];
+          };
           if (stopped) return;
           if (s.status === "ready") {
-            setPhase({ kind: "ready", reportId: readingId!, period: s.period, observations: s.observations });
+            setPhase({ kind: "ready", reportId: readingId!, period: s.period, observations: s.observations, warnings: s.warnings ?? [] });
             setFile(null);
             router.refresh();
             return;
@@ -265,6 +273,13 @@ export function UploadPanel({ maxBytes }: { maxBytes: number }) {
               {phase.period ? `${phase.period} report is ready` : "The report is ready"}, with {phase.observations} observations.
             </p>
             <p className="mt-0.5 text-xs text-muted">Every finding links back to its page in the PDF.</p>
+            {phase.warnings.length > 0 && (
+              <ul role="alert" className="mt-2 space-y-1 text-sm text-high-ink">
+                {phase.warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            )}
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={() => setPhase({ kind: "idle" })} className={button.secondary}>

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { GajaLogo } from "@/components/brand";
 import { BRAND } from "@/lib/brand";
+import { clearAssistantHistory } from "@/lib/assistant-history";
 
 const NAV = [
   { href: "/", label: "Overview", icon: LayoutGrid },
@@ -47,7 +48,8 @@ export function Sidebar({ name, designation, isSuperAdmin }: { name: string; des
   }, [open]);
 
   async function signOut() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    clearAssistantHistory();
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     router.push("/login");
     router.refresh();
   }

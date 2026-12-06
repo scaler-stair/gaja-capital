@@ -2,7 +2,8 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
-import { anthropic, EXTRACTION_EFFORT, REQUEST_OPTIONS, MODEL } from "./client";
+import { anthropic, EXTRACTION_EFFORT, REQUEST_OPTIONS, MODEL, noteRegion } from "./client";
+import { AppError, logError } from "../log";
 import { EXTRACTION_SYSTEM, detailsInstruction, indexInstruction, narrativeInstruction } from "./prompts";
 import {
   DetailsExtraction,
@@ -20,14 +21,18 @@ export type Usage = {
   output_tokens: number;
   cache_creation_input_tokens: number;
   cache_read_input_tokens: number;
+  /** Every processing region Anthropic reported for these calls (usage.inference_geo). */
+  inference_geo: string[];
 };
 
 export function emptyUsage(): Usage {
-  return { calls: 0, input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  return { calls: 0, input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, inference_geo: [] };
 }
 
-export function addUsage(total: Usage, u: Anthropic.Beta.BetaUsage): void {
+export function addUsage(total: Usage, u: Anthropic.Beta.BetaUsage, kind = "report reading"): void {
   total.calls++;
+  const geo = noteRegion(kind, u);
+  if (geo && !total.inference_geo.includes(geo)) total.inference_geo.push(geo);
   total.input_tokens += u.input_tokens;
   total.output_tokens += u.output_tokens;
   total.cache_creation_input_tokens += u.cache_creation_input_tokens ?? 0;
@@ -85,14 +90,14 @@ export function jsonFormat<S extends z.ZodType>(schema: S) {
   return {
     format: { type: "json_schema" as const, schema: auto.schema },
     parse(message: Anthropic.Beta.BetaMessage): z.infer<S> {
-      if (message.stop_reason === "refusal") throw new Error("The AI declined to read this document.");
-      if (message.stop_reason === "max_tokens") throw new Error("The AI ran out of room while reading this report.");
+      if (message.stop_reason === "refusal") throw new AppError("The AI declined to read this document.");
+      if (message.stop_reason === "max_tokens") throw new AppError("The AI ran out of room while reading this report.");
       const text = message.content.map((b) => (b.type === "text" ? b.text : "")).join("");
       try {
         return auto.parse(text) as z.infer<S>;
       } catch (err) {
-        console.error("Structured output did not validate:", err);
-        throw new Error("The AI's answer could not be read as structured data.");
+        logError("Structured output did not validate", err);
+        throw new AppError("The AI's answer could not be read as structured data.");
       }
     },
   };
@@ -113,7 +118,7 @@ export async function extractNarrative(pdfBase64: string, usage: Usage): Promise
     try {
       return await readDocument(NarrativeExtraction, pdfBase64, narrativeInstruction(), 24000, usage);
     } catch (err) {
-      console.error("Narrative extraction failed:", err);
+      logError("Narrative extraction failed", err);
     }
   }
   return null;
@@ -147,7 +152,7 @@ export async function extractDetails(
       try {
         result = await readDocument(DetailsExtraction, pdfBase64, instruction, 24000, usage);
       } catch (err) {
-        console.error(`Detail extraction failed for ${batch.map((o) => o.ref).join(", ")}:`, err);
+        logError(`Detail extraction failed for ${batch.length} observations`, err);
       }
     }
     const wanted = new Map(batch.map((o) => [refKey(o.ref), o.ref]));

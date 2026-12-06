@@ -1,5 +1,6 @@
 import "server-only";
 import { aiConfigured, anthropic, EXTRACTION_EFFORT, REQUEST_OPTIONS, MODEL } from "./client";
+import { logError } from "../log";
 import { addUsage, jsonFormat, refKey, type Usage } from "./extract";
 import { MATCH_SYSTEM, matchInstruction } from "./prompts";
 import { MatchExtraction, type MatchOutput } from "./schemas";
@@ -75,10 +76,10 @@ export async function matchAgainstEarlier(input: MatchInput, usage: Usage): Prom
         messages: [{ role: "user", content: matchInstruction(payloadText(input)) }],
       });
       const message = await stream.finalMessage();
-      addUsage(usage, message.usage);
+      addUsage(usage, message.usage, "report matching");
       return { result: validate(parse(message), input), method: "ai" };
     } catch (err) {
-      console.error("AI matching failed, falling back to text similarity:", err);
+      logError("AI matching failed, falling back to text similarity", err);
     }
   }
   return { result: validate(textMatch(input), input), method: "text" };

@@ -1,7 +1,8 @@
 import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import { getSql } from "../db";
-import { anthropic, CHAT_EFFORT, REQUEST_OPTIONS, MODEL, friendlyAiError } from "./client";
+import { logError } from "../log";
+import { anthropic, CHAT_EFFORT, REQUEST_OPTIONS, MODEL, friendlyAiError, noteRegion } from "./client";
 import type { Citation } from "../types";
 
 /**
@@ -97,7 +98,7 @@ export function streamAnswer(opts: {
         void logQuestion(opts, answer, message.usage, Date.now() - started);
       } catch (err) {
         if (!opts.signal.aborted) {
-          console.error(`AI ${opts.kind} failed:`, err);
+          logError(`AI ${opts.kind} failed`, err);
           send({ type: "error", message: friendlyAiError(err) });
         }
       } finally {
@@ -118,12 +119,14 @@ async function logQuestion(
   usage: Anthropic.Beta.BetaUsage,
   latencyMs: number
 ): Promise<void> {
+  const geo = noteRegion(opts.kind, usage);
   try {
     await getSql()`
-      INSERT INTO ai_questions (user_id, kind, question, answer, model, input_tokens, output_tokens, cache_read_tokens, latency_ms)
+      INSERT INTO ai_questions (user_id, kind, question, answer, model, input_tokens, output_tokens, cache_read_tokens,
+                                latency_ms, inference_geo)
       VALUES (${opts.userId}, ${opts.kind}, ${opts.question.slice(0, 4000)}, ${answer}, ${MODEL},
-              ${usage.input_tokens}, ${usage.output_tokens}, ${usage.cache_read_input_tokens ?? 0}, ${latencyMs})`;
+              ${usage.input_tokens}, ${usage.output_tokens}, ${usage.cache_read_input_tokens ?? 0}, ${latencyMs}, ${geo})`;
   } catch (err) {
-    console.error("Could not log AI question:", err);
+    logError("Could not save the AI question", err);
   }
 }

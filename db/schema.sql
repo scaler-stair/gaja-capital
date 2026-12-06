@@ -156,3 +156,12 @@ create table if not exists consents (
 );
 
 create index if not exists consents_user_idx on consents(user_id, created_at desc);
+
+-- Where Anthropic says it processed each question (usage.inference_geo, see lib/ai/client.ts).
+alter table ai_questions add column if not exists inference_geo text;
+
+-- Question and answer text is cleared once it is older than the retention period (lib/ai-records.ts
+-- and the nightly "gaja backup"). The row stays, with its token counts, for usage and cost figures.
+alter table ai_questions alter column question drop not null;
+
+create index if not exists ai_questions_created_idx on ai_questions(created_at);

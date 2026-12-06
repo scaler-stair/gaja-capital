@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { authorize, jsonError } from "@/lib/api";
+import { logActivity } from "@/lib/activity";
 import { aiConfigured } from "@/lib/ai/client";
 import { buildAiContext } from "@/lib/ai/context";
 import { chatSystem } from "@/lib/ai/prompts";
@@ -46,6 +47,12 @@ export async function POST(req: Request) {
       "No board reports have been processed yet. Once the administrator uploads a report, I can answer questions about its findings, owners, deadlines and how it compares with earlier meetings."
     );
   }
+  // The audit trail records who used the assistant, when and on which reports; never the question.
+  await logActivity(
+    auth.user.id,
+    "Asked the AI assistant",
+    reportIds.length === 0 ? "All reports" : context.reports.map((r) => r.period).join(", ")
+  );
   const messages: Anthropic.Beta.BetaMessageParam[] = turns.map((t) => ({ role: t.role, content: t.content }));
   return streamAnswer({
     system: chatSystem(formatDate(todayIso()), context.text),
